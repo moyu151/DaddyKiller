@@ -10,6 +10,7 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import ChatMemberUpdatedFilter, Command, CommandObject, JOIN_TRANSITION, LEAVE_TRANSITION
 from aiogram.types import (
     ChatMemberUpdated,
+    ChatPermissions,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
@@ -239,5 +240,80 @@ def create_commands_router(
                 "用法：回复某人消息发送 <code>/deladmin</code>，或 <code>/deladmin 用户数字ID</code>",
                 parse_mode="HTML",
             )
+
+    @router.message(group_filter, Command("gkey"))
+    async def cmd_gkey(message: Message, command: CommandObject, bot: Bot) -> None:
+        if not await _auth(message, bot):
+            return
+        db.upsert_group(message.chat.id, message.chat.title or "")
+        raw = (command.args or "").strip()
+        if not raw:
+            await message.reply(
+                "用法：<code>/gkey 违禁词</code>（支持空格或逗号批量添加至全局词库）",
+                parse_mode="HTML",
+            )
+            return
+        words = [w.strip() for w in re.split(r"[\s,，]+", raw) if w.strip()]
+        unique_words = list(dict.fromkeys(words))
+        added = sum(1 for w in unique_words if db.add_keyword(0, w))
+        skipped = len(unique_words) - added
+        await message.reply(
+            f"✅ 已加入全局违禁词库：新增 {added} 条（去重跳过 {skipped} 条）。",
+            parse_mode="HTML",
+        )
+
+    @router.message(group_filter, Command("gmute"))
+    async def cmd_gmute(message: Message, command: CommandObject, bot: Bot) -> None:
+        if not await _auth(message, bot):
+            return
+        chat_id = message.chat.id
+        db.upsert_group(chat_id, message.chat.title or "")
+        reply = message.reply_to_message
+        target_id: int | None = None
+        target_name = ""
+
+        arg = (command.args or "").strip().split()[0] if (command.args or "").strip() else ""
+        if arg.isdigit():
+            target_id = int(arg)
+            target_name = str(target_id)
+        elif reply and reply.from_user:
+            target_id = reply.from_user.id
+            target_name = reply.from_user.full_name
+
+        if target_id is None:
+            await message.reply(
+                "用法：回复目标用户的消息发送 <code>/gmute</code>，或 <code>/gmute 用户数字ID</code>",
+                parse_mode="HTML",
+            )
+            return
+
+        if (
+            target_id in config.super_admins
+            or target_id in db.get_bot_admins(0)
+            or target_id in db.get_bot_admins(chat_id)
+        ):
+            await message.reply("⚠️ 目标为授权管理员，无法全局禁言。")
+            return
+
+        db.add_global_mute(target_id)
+        if reply:
+            try:
+                await reply.delete()
+            except TelegramAPIError:
+                pass
+        try:
+            await bot.restrict_chat_member(
+                chat_id=chat_id,
+                user_id=target_id,
+                permissions=ChatPermissions(can_send_messages=False),
+            )
+            db.record_stat(chat_id, deleted=1 if reply else 0, banned=1)
+        except TelegramAPIError as exc:
+            logger.warning("Failed to restrict globally muted user %s in %s: %s", target_id, chat_id, exc)
+
+        await message.reply(
+            f"🔇 已将 <b>{html.escape(target_name)}</b> (<code>{target_id}</code>) 加入全局永久禁言名单，所有托管群同步生效。",
+            parse_mode="HTML",
+        )
 
     return router

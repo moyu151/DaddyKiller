@@ -82,6 +82,8 @@ _PRIVATE_HELP_TEXT = (
     "• <b>群内快捷命令</b>（仅管理员名单用户可用）：\n"
     "  <code>/status</code> — 查看群状态与拦截统计\n"
     "  <code>/wl</code> / <code>/unwl</code> — 回复消息或传 <code>@username</code> 快捷白名单\n"
+    "  <code>/gkey &lt;词&gt;</code> — 一键添加全局违禁词\n"
+    "  <code>/gmute</code> — 回复消息全局永久禁言该用户\n"
     "  <code>/addadmin</code> / <code>/deladmin</code> — 快捷授权/移除群管理员"
 )
 
@@ -201,6 +203,7 @@ def _build_global_view(
     re_count = len(db.get_regexes(0))
     wl_count = len(db.get_whitelist_users(0)) + len(db.get_whitelist_usernames(0))
     admin_count = len(config.super_admins | db.get_bot_admins(0))
+    gmute_count = len(db.get_global_muted_users())
     group_count = len(db.get_groups())
 
     state_str = "✅ 已生效于所有群" if g_enabled else "⏸ 已暂停（各群独立运行）"
@@ -211,7 +214,7 @@ def _build_global_view(
         f"• 全局规则总闸：{state_str}\n"
         f"  <i>（仅控制全局配置/词库/正则/白名单是否对所有群生效，不影响单群自身开关）</i>\n"
         f"• 全局默认处置：<b>{act_str}</b>（删 {s['mute_after_deletes']} 次禁言 {s['mute_minutes']} 分 / 禁 {s['perm_mute_after_mutes']} 次永久）\n"
-        f"• 全局规则：违禁词 {kw_count} · 正则 {re_count} · 白名单 {wl_count} · 管理员 {admin_count}\n"
+        f"• 全局规则：违禁词 {kw_count} · 正则 {re_count} · 白名单 {wl_count} · 全局禁言 {gmute_count} · 管理员 {admin_count}\n"
         f"• 当前托管群组：{group_count} 个"
     )
 
@@ -240,13 +243,16 @@ def _build_global_view(
                     text=f"✅ 全局白名单 ({wl_count})", callback_data="dk:wl:0:0"
                 ),
                 InlineKeyboardButton(
-                    text=f"👑 全局管理员 ({admin_count})", callback_data="dk:gadmins:0"
+                    text=f"🔇 全局禁言 ({gmute_count})", callback_data="dk:gmutes:0"
                 ),
             ],
             [
                 InlineKeyboardButton(
-                    text="📤 一键同步默认配置到所有群", callback_data="dk:gsync_ask"
-                )
+                    text=f"👑 全局管理员 ({admin_count})", callback_data="dk:gadmins:0"
+                ),
+                InlineKeyboardButton(
+                    text="📤 同步默认配置", callback_data="dk:gsync_ask"
+                ),
             ],
             [InlineKeyboardButton(text="🔙 返回群列表", callback_data="dk:groups")],
         ]
@@ -764,6 +770,66 @@ def _build_global_admins_view(
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def _build_global_mutes_view(
+    db: Database, page: int
+) -> tuple[str, InlineKeyboardMarkup]:
+    users = db.get_global_muted_users()
+    total = len(users)
+    max_page = max(0, (total - 1) // PAGE_SIZE)
+    page = max(0, min(page, max_page))
+    start_idx = page * PAGE_SIZE
+    slice_items = users[start_idx : start_idx + PAGE_SIZE]
+
+    if slice_items:
+        body = "\n".join(
+            f"{start_idx + i + 1}. <code>{uid}</code>"
+            for i, uid in enumerate(slice_items)
+        )
+    else:
+        body = "暂无全局禁言用户。"
+
+    rows: list[list[InlineKeyboardButton]] = []
+    nav_row: list[InlineKeyboardButton] = []
+    if page > 0:
+        nav_row.append(
+            InlineKeyboardButton(text="⬅️ 上一页", callback_data=f"dk:gmutes:{page - 1}")
+        )
+    if page < max_page:
+        nav_row.append(
+            InlineKeyboardButton(text="➡️ 下一页", callback_data=f"dk:gmutes:{page + 1}")
+        )
+    if nav_row:
+        rows.append(nav_row)
+
+    action_row = [
+        InlineKeyboardButton(
+            text="➕ 添加全局禁言",
+            callback_data="dk:ask:0:gmute",
+        )
+    ]
+    if users:
+        action_row.append(
+            InlineKeyboardButton(
+                text="🗑 解除 (按序号)",
+                callback_data="dk:ask:0:delgmute",
+            )
+        )
+    rows.append(action_row)
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="🔙 返回全局设置",
+                callback_data="dk:global",
+            )
+        ]
+    )
+    text = (
+        f"<b>🔇 全局禁言用户 ({total} 人)</b>\n"
+        f"加入或发言于任意托管群时自动永久禁言（第 {page + 1}/{max_page + 1} 页）：\n\n{body}"
+    )
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 async def _safe_edit(
     callback: CallbackQuery,
     text: str,
@@ -977,6 +1043,16 @@ def create_panel_router(
                 return
             page = int(parts[2]) if len(parts) >= 3 else 0
             text, kb = _build_global_admins_view(config, db, page)
+            await _safe_edit(callback, text, kb)
+            await callback.answer()
+            return
+
+        if action == "gmutes":
+            if not _is_global_admin(config, db, user.id):
+                await callback.answer("❌ 仅全局管理员可操作", show_alert=True)
+                return
+            page = int(parts[2]) if len(parts) >= 3 else 0
+            text, kb = _build_global_mutes_view(db, page)
             await _safe_edit(callback, text, kb)
             await callback.answer()
             return
@@ -1250,6 +1326,14 @@ def create_panel_router(
                     "<b>🗑 按序号移除全局管理员</b>\n\n"
                     "请发送要移除的全局管理员序号（支持多个，用空格或逗号分隔）："
                 ),
+                "gmute": (
+                    "<b>🔇 添加全局禁言用户</b>\n\n"
+                    "请发送目标用户的<b>数字 ID</b>，或直接<b>转发该用户的消息</b>："
+                ),
+                "delgmute": (
+                    "<b>🗑 按序号解除全局禁言</b>\n\n"
+                    "请发送要从全局禁言名单移除的序号（支持多个，用空格或逗号分隔）："
+                ),
                 "test": (
                     f"<b>🧪 离线模拟测试 — {title}</b>\n\n"
                     "请直接发送待检测文本（可连续发送多条测试，不会计入防刷屏）："
@@ -1263,6 +1347,9 @@ def create_panel_router(
             elif mode in ("gadmin", "delgadmin"):
                 prompt_text = prompts[mode]
                 back_cb = "dk:gadmins:0"
+            elif mode in ("gmute", "delgmute"):
+                prompt_text = prompts[mode]
+                back_cb = "dk:gmutes:0"
             elif mode in ("admin", "deladmin"):
                 prompt_text = prompts[mode]
                 back_cb = f"dk:admins:{chat_id}:0"
@@ -1477,7 +1564,34 @@ def create_panel_router(
             )
             return
 
-        if mode in ("delwl", "deladmin", "delgadmin"):
+        if mode == "gmute":
+            if not _is_global_admin(config, db, user.id):
+                pending_inputs.pop(user.id, None)
+                await message.answer("❌ 仅全局管理员可操作。")
+                return
+            target_uid: int | None = None
+            fwd = message.forward_origin
+            if fwd and getattr(fwd, "sender_user", None):
+                target_uid = fwd.sender_user.id
+            elif raw.isdigit():
+                target_uid = int(raw)
+            if target_uid is None:
+                await message.answer(
+                    "❌ 未识别到用户 ID，请发送数字 ID 或直接转发该用户的消息：",
+                    parse_mode="HTML",
+                )
+                return
+            db.add_global_mute(target_uid)
+            pending_inputs.pop(user.id, None)
+            text, kb = _build_global_mutes_view(db, 0)
+            await message.answer(
+                f"🔇 已将 <code>{target_uid}</code> 加入全局禁言名单。\n\n{text}",
+                reply_markup=kb,
+                parse_mode="HTML",
+            )
+            return
+
+        if mode in ("delwl", "deladmin", "delgadmin", "delgmute"):
             tokens = [t for t in re.split(r"[\s,，]+", raw) if t]
             indices = [int(t) for t in tokens if t.isdigit() and int(t) >= 1]
             if not indices:
@@ -1515,6 +1629,22 @@ def create_panel_router(
                 text, kb = _build_admins_view(db, chat_id, 0)
                 await message.answer(
                     f"✅ 已移除 {removed} 位群管理员。\n\n{text}",
+                    reply_markup=kb,
+                    parse_mode="HTML",
+                )
+            elif mode == "delgmute":
+                if not _is_global_admin(config, db, user.id):
+                    pending_inputs.pop(user.id, None)
+                    await message.answer("❌ 仅全局管理员可操作。")
+                    return
+                users = db.get_global_muted_users()
+                for idx in dict.fromkeys(indices):
+                    if 1 <= idx <= len(users) and db.remove_global_mute(users[idx - 1]):
+                        removed += 1
+                pending_inputs.pop(user.id, None)
+                text, kb = _build_global_mutes_view(db, 0)
+                await message.answer(
+                    f"✅ 已从全局禁言名单移除 {removed} 人。\n\n{text}",
                     reply_markup=kb,
                     parse_mode="HTML",
                 )

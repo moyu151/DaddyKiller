@@ -81,6 +81,8 @@ async def _register_bot_commands(bot: Bot, logger: logging.Logger) -> None:
                 BotCommand(command="status", description="查看群状态与拦截统计"),
                 BotCommand(command="wl", description="快捷加入白名单（支持回复）"),
                 BotCommand(command="unwl", description="移出白名单"),
+                BotCommand(command="gkey", description="一键添加全局违禁词"),
+                BotCommand(command="gmute", description="回复消息全局永久禁言"),
                 BotCommand(command="addadmin", description="授权本群机器人管理员"),
                 BotCommand(command="deladmin", description="移除本群机器人管理员"),
             ],
@@ -179,7 +181,13 @@ async def main() -> None:
     try:
         await dp.start_polling(
             bot,
-            allowed_updates=["message", "edited_message", "callback_query", "my_chat_member"],
+            allowed_updates=[
+                "message",
+                "edited_message",
+                "callback_query",
+                "my_chat_member",
+                "chat_member",
+            ],
             drop_pending_updates=True,
         )
     finally:

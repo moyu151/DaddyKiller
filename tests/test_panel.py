@@ -13,6 +13,7 @@ from panel import (
     _NUM_META,
     _build_admins_view,
     _build_global_admins_view,
+    _build_global_mutes_view,
     _build_global_view,
     _build_groups_view,
     _build_limits_view,
@@ -58,6 +59,8 @@ class TestPanelViews(unittest.TestCase):
         self.db.add_bot_admin(self.chat_id, 777888)
         cfg = Config(bot_token="123:test", super_admins=frozenset({111222}))
 
+        self.db.add_global_mute(999111)
+
         for text, kb in (
             _build_groups_view([], is_global=True),
             _build_groups_view([(self.chat_id, "中文搜索测试群")], is_global=True),
@@ -69,6 +72,7 @@ class TestPanelViews(unittest.TestCase):
             _build_whitelist_view(self.db, self.chat_id, 0),
             _build_admins_view(self.db, self.chat_id, 0),
             _build_global_admins_view(cfg, self.db, 0),
+            _build_global_mutes_view(self.db, 0),
             _build_global_view(cfg, self.db),
             _build_switches_view(self.db, 0),
             _build_limits_view(self.db, 0),

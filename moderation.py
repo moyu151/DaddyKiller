@@ -10,7 +10,8 @@ from typing import Any
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramAPIError
-from aiogram.types import ChatPermissions, Message
+from aiogram.filters import ChatMemberUpdatedFilter, JOIN_TRANSITION
+from aiogram.types import ChatMemberUpdated, ChatPermissions, Message
 
 from admin_cache import AdminCache
 from config import Config
@@ -183,6 +184,28 @@ def create_moderation_router(
         if not int(settings.get("enabled", 1)):
             return
 
+        # Enforce cross-group global mute immediately if user sends a message
+        if message.from_user and db.is_global_muted(message.from_user.id):
+            try:
+                await message.delete()
+            except TelegramAPIError:
+                return
+            try:
+                await bot.restrict_chat_member(
+                    chat_id=chat_id,
+                    user_id=message.from_user.id,
+                    permissions=ChatPermissions(can_send_messages=False),
+                )
+            except TelegramAPIError as exc:
+                logger.warning(
+                    "Failed to enforce global mute on %s in chat %s: %s",
+                    message.from_user.id,
+                    chat_id,
+                    exc,
+                )
+            db.record_stat(chat_id, deleted=1, banned=1)
+            return
+
         msg_input = _build_message_input(message)
         wl_usernames = db.get_effective_whitelist_usernames(
             chat_id
@@ -344,6 +367,41 @@ def create_moderation_router(
                 _schedule_notice_delete(notice, config.notice_delete_seconds)
             except TelegramAPIError as exc:
                 logger.warning("Failed to send delete notice in chat %s: %s", chat_id, exc)
+
+    @router.chat_member(ChatMemberUpdatedFilter(member_status_changed=JOIN_TRANSITION))
+    async def on_member_joined(event: ChatMemberUpdated, bot: Bot) -> None:
+        if event.chat.type not in ("group", "supergroup"):
+            return
+        user = event.new_chat_member.user
+        if not user or not db.is_global_muted(user.id):
+            return
+        if (
+            user.id in config.super_admins
+            or user.id in db.get_bot_admins(0)
+            or user.id in db.get_bot_admins(event.chat.id)
+        ):
+            return
+        settings = db.get_settings(event.chat.id)
+        if not int(settings.get("enabled", 1)):
+            return
+        try:
+            await bot.restrict_chat_member(
+                chat_id=event.chat.id,
+                user_id=user.id,
+                permissions=ChatPermissions(can_send_messages=False),
+            )
+            logger.info(
+                "Auto-muted globally muted user %s upon joining chat %s",
+                user.id,
+                event.chat.id,
+            )
+        except TelegramAPIError as exc:
+            logger.warning(
+                "Failed to auto-mute globally muted user %s on join in %s: %s",
+                user.id,
+                event.chat.id,
+                exc,
+            )
 
     @router.message(F.chat.type.in_({"group", "supergroup"}))
     async def on_group_message(message: Message, bot: Bot) -> None:

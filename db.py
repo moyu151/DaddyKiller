@@ -218,6 +218,11 @@ class Database:
                 user_id INTEGER NOT NULL,
                 PRIMARY KEY (chat_id, user_id)
             );
+
+            CREATE TABLE IF NOT EXISTS global_muted_users (
+                user_id    INTEGER PRIMARY KEY,
+                created_at INTEGER NOT NULL DEFAULT 0
+            );
             """
         )
         self._conn.commit()
@@ -644,3 +649,34 @@ class Database:
             "SELECT DISTINCT user_id FROM bot_admins"
         ).fetchall()
         return {int(r["user_id"]) for r in rows}
+
+    # ── Global Muted Users (cross-group enforcement) ────────────────────
+
+    def add_global_mute(self, user_id: int) -> bool:
+        cur = self._conn.execute(
+            "INSERT OR IGNORE INTO global_muted_users (user_id, created_at) VALUES (?, strftime('%s', 'now'))",
+            (user_id,),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def remove_global_mute(self, user_id: int) -> bool:
+        cur = self._conn.execute(
+            "DELETE FROM global_muted_users WHERE user_id = ?",
+            (user_id,),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def is_global_muted(self, user_id: int) -> bool:
+        row = self._conn.execute(
+            "SELECT 1 FROM global_muted_users WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        return row is not None
+
+    def get_global_muted_users(self) -> list[int]:
+        rows = self._conn.execute(
+            "SELECT user_id FROM global_muted_users ORDER BY user_id"
+        ).fetchall()
+        return [int(r["user_id"]) for r in rows]
