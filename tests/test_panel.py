@@ -90,9 +90,9 @@ class TestPanelViews(unittest.TestCase):
             self.assertTrue(text)
             self._assert_callbacks_valid(kb)
 
-        # Verify all 9 boolean switches are rendered
+        # Verify all boolean switches + delete-words button + back button are rendered
         _, sw_kb = _build_switches_view(self.db, self.chat_id)
-        self.assertEqual(len(sw_kb.inline_keyboard), len(_BOOL_LABELS) + 1)
+        self.assertEqual(len(sw_kb.inline_keyboard), len(_BOOL_LABELS) + 2)
 
         # Verify persistent bottom keyboard & overview status
         self.assertTrue(BOTTOM_KEYBOARD.is_persistent)
