@@ -584,20 +584,19 @@ def _build_whitelist_view(
     total = len(items)
     max_page = max(0, (total - 1) // PAGE_SIZE)
     page = max(0, min(page, max_page))
-    slice_items = items[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
+    start_idx = page * PAGE_SIZE
+    slice_items = items[start_idx : start_idx + PAGE_SIZE]
+
+    if slice_items:
+        lines = [
+            f"{start_idx + i + 1}. <code>{'@' + html.escape(val) if kind == 'uname' else html.escape(val)}</code>"
+            for i, (kind, val) in enumerate(slice_items)
+        ]
+        body = "\n".join(lines)
+    else:
+        body = "暂无额外手动白名单。"
 
     rows: list[list[InlineKeyboardButton]] = []
-    for idx, (kind, val) in enumerate(slice_items):
-        label = f"🗑 @{val}" if kind == "uname" else f"🗑 ID: {val}"
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text=label,
-                    callback_data=f"dk:du:{chat_id}:{idx}:{page}",
-                )
-            ]
-        )
-
     nav_row: list[InlineKeyboardButton] = []
     if page > 0:
         nav_row.append(
@@ -610,26 +609,36 @@ def _build_whitelist_view(
     if nav_row:
         rows.append(nav_row)
 
+    action_row = [
+        InlineKeyboardButton(
+            text="➕ 添加白名单",
+            callback_data=f"dk:ask:{chat_id}:wl",
+        )
+    ]
+    if items:
+        action_row.append(
+            InlineKeyboardButton(
+                text="🗑 删除 (按序号)",
+                callback_data=f"dk:ask:{chat_id}:delwl",
+            )
+        )
+    rows.append(action_row)
     rows.append(
         [
             InlineKeyboardButton(
-                text="➕ 添加白名单",
-                callback_data=f"dk:ask:{chat_id}:wl",
-            ),
-            InlineKeyboardButton(
                 text="🔙 返回主面板",
                 callback_data=f"dk:main:{chat_id}",
-            ),
+            )
         ]
     )
-    hint = (
-        "已自动包含本群所有 Telegram 管理员（无需手动加白）；\n点击下方条目可移出手动白名单。"
-        if items
-        else "已自动包含本群所有 Telegram 管理员（无需手动加白）；\n当前暂无额外手动白名单。"
+    scope_note = (
+        "全局白名单对所有群生效。"
+        if chat_id == 0
+        else "已自动包含本群所有 Telegram 管理员。"
     )
     text = (
         f"<b>✅ 白名单管理 ({total} 项) — {title}</b>\n"
-        f"第 {page + 1}/{max_page + 1} 页 · {hint}"
+        f"{scope_note}（第 {page + 1}/{max_page + 1} 页）：\n\n{body}"
     )
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -642,19 +651,18 @@ def _build_admins_view(
     total = len(admins)
     max_page = max(0, (total - 1) // PAGE_SIZE)
     page = max(0, min(page, max_page))
-    slice_items = admins[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
+    start_idx = page * PAGE_SIZE
+    slice_items = admins[start_idx : start_idx + PAGE_SIZE]
+
+    if slice_items:
+        body = "\n".join(
+            f"{start_idx + i + 1}. <code>{uid}</code>"
+            for i, uid in enumerate(slice_items)
+        )
+    else:
+        body = "暂无额外授权的群管理员。"
 
     rows: list[list[InlineKeyboardButton]] = []
-    for idx, uid in enumerate(slice_items):
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text=f"🗑 移除管理员 ID: {uid}",
-                    callback_data=f"dk:da:{chat_id}:{idx}:{page}",
-                )
-            ]
-        )
-
     nav_row: list[InlineKeyboardButton] = []
     if page > 0:
         nav_row.append(
@@ -667,25 +675,31 @@ def _build_admins_view(
     if nav_row:
         rows.append(nav_row)
 
+    action_row = [
+        InlineKeyboardButton(
+            text="➕ 添加群管理员",
+            callback_data=f"dk:ask:{chat_id}:admin",
+        )
+    ]
+    if admins:
+        action_row.append(
+            InlineKeyboardButton(
+                text="🗑 移除 (按序号)",
+                callback_data=f"dk:ask:{chat_id}:deladmin",
+            )
+        )
+    rows.append(action_row)
     rows.append(
         [
             InlineKeyboardButton(
-                text="➕ 添加群管理员",
-                callback_data=f"dk:ask:{chat_id}:admin",
-            ),
-            InlineKeyboardButton(
                 text="🔙 返回主面板",
                 callback_data=f"dk:main:{chat_id}",
-            ),
+            )
         ]
-    )
-    hint = (
-        "Telegram 群主/群管理员与全局超级管理员自动拥有权限；\n"
-        "以下为额外授权的机器人管理员（点击可移除，发言默认豁免）："
     )
     text = (
         f"<b>👮 群管理员 ({total} 人) — {title}</b>\n"
-        f"{hint}"
+        f"第 {page + 1}/{max_page + 1} 页：\n\n{body}"
     )
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -698,19 +712,18 @@ def _build_global_admins_view(
     total = len(dyn_admins)
     max_page = max(0, (total - 1) // PAGE_SIZE)
     page = max(0, min(page, max_page))
-    slice_items = dyn_admins[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
+    start_idx = page * PAGE_SIZE
+    slice_items = dyn_admins[start_idx : start_idx + PAGE_SIZE]
+
+    if slice_items:
+        dyn_body = "\n".join(
+            f"{start_idx + i + 1}. <code>{uid}</code>"
+            for i, uid in enumerate(slice_items)
+        )
+    else:
+        dyn_body = "暂无动态全局管理员。"
 
     rows: list[list[InlineKeyboardButton]] = []
-    for idx, uid in enumerate(slice_items):
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text=f"🗑 移除全局管理员 ID: {uid}",
-                    callback_data=f"dk:dga:0:{idx}:{page}",
-                )
-            ]
-        )
-
     nav_row: list[InlineKeyboardButton] = []
     if page > 0:
         nav_row.append(
@@ -723,23 +736,33 @@ def _build_global_admins_view(
     if nav_row:
         rows.append(nav_row)
 
+    action_row = [
+        InlineKeyboardButton(
+            text="➕ 添加全局管理员",
+            callback_data="dk:ask:0:gadmin",
+        )
+    ]
+    if dyn_admins:
+        action_row.append(
+            InlineKeyboardButton(
+                text="🗑 移除 (按序号)",
+                callback_data="dk:ask:0:delgadmin",
+            )
+        )
+    rows.append(action_row)
     rows.append(
         [
             InlineKeyboardButton(
-                text="➕ 添加全局管理员",
-                callback_data="dk:ask:0:gadmin",
-            ),
-            InlineKeyboardButton(
                 text="🔙 返回全局设置",
                 callback_data="dk:global",
-            ),
+            )
         ]
     )
     env_str = ", ".join(f"<code>{u}</code>" for u in env_admins) if env_admins else "无"
     text = (
         f"<b>👑 全局管理员管理</b>\n\n"
         f"• <code>.env</code> 超级管理员（只读）：{env_str}\n"
-        f"• 动态全局管理员（{total} 人，点击可移除）："
+        f"• 动态全局管理员（{total} 人，第 {page + 1}/{max_page + 1} 页）：\n{dyn_body}"
     )
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -1176,13 +1199,25 @@ def create_panel_router(
                     f"<b>➕ 添加白名单 — {title}</b>\n\n"
                     "请发送 <code>@username</code>、用户数字 ID，或直接转发该用户的消息："
                 ),
+                "delwl": (
+                    f"<b>🗑 按序号移出白名单 — {title}</b>\n\n"
+                    "请发送要移出的白名单序号（支持多个，用空格或逗号分隔，如 <code>1 3</code>）："
+                ),
                 "admin": (
                     f"<b>➕ 添加群管理员 — {title}</b>\n\n"
                     "请发送目标用户的<b>数字 ID</b>，或直接<b>转发该用户的消息</b>："
                 ),
+                "deladmin": (
+                    f"<b>🗑 按序号移除群管理员 — {title}</b>\n\n"
+                    "请发送要移除的管理员序号（支持多个，用空格或逗号分隔，如 <code>1 2</code>）："
+                ),
                 "gadmin": (
                     "<b>➕ 添加全局管理员</b>\n\n"
                     "请发送目标用户的<b>数字 ID</b>，或直接<b>转发该用户的消息</b>："
+                ),
+                "delgadmin": (
+                    "<b>🗑 按序号移除全局管理员</b>\n\n"
+                    "请发送要移除的全局管理员序号（支持多个，用空格或逗号分隔）："
                 ),
                 "test": (
                     f"<b>🧪 离线模拟测试 — {title}</b>\n\n"
@@ -1194,11 +1229,11 @@ def create_panel_router(
                 label = _NUM_META.get(key, (key,))[0]
                 prompt_text = f"<b>✏️ 自定义 {label} — {title}</b>\n\n请直接发送一个整数："
                 back_cb = f"dk:num:{chat_id}:{key}"
-            elif mode == "gadmin":
-                prompt_text = prompts["gadmin"]
+            elif mode in ("gadmin", "delgadmin"):
+                prompt_text = prompts[mode]
                 back_cb = "dk:gadmins:0"
-            elif mode == "admin":
-                prompt_text = prompts["admin"]
+            elif mode in ("admin", "deladmin"):
+                prompt_text = prompts[mode]
                 back_cb = f"dk:admins:{chat_id}:0"
             elif mode == "word":
                 prompt_text = prompts["word"]
@@ -1206,8 +1241,8 @@ def create_panel_router(
             elif mode in ("regex", "delregex"):
                 prompt_text = prompts[mode]
                 back_cb = f"dk:regex:{chat_id}:0"
-            elif mode == "wl":
-                prompt_text = prompts["wl"]
+            elif mode in ("wl", "delwl"):
+                prompt_text = prompts[mode]
                 back_cb = f"dk:wl:{chat_id}:0"
             else:
                 prompt_text = prompts.get(mode, "请输入内容：")
@@ -1409,6 +1444,65 @@ def create_panel_router(
                 reply_markup=kb,
                 parse_mode="HTML",
             )
+            return
+
+        if mode in ("delwl", "deladmin", "delgadmin"):
+            tokens = [t for t in re.split(r"[\s,，]+", raw) if t]
+            indices = [int(t) for t in tokens if t.isdigit() and int(t) >= 1]
+            if not indices:
+                await message.answer(
+                    "❌ 请输入有效的正整数序号（例如 <code>1</code> 或 <code>1 3</code>）：",
+                    parse_mode="HTML",
+                )
+                return
+            removed = 0
+            if mode == "delwl":
+                items = _whitelist_items(db, chat_id)
+                for idx in dict.fromkeys(indices):
+                    if 1 <= idx <= len(items):
+                        kind, val = items[idx - 1]
+                        ok = (
+                            db.remove_whitelist_user(chat_id, int(val))
+                            if kind == "uid"
+                            else db.remove_whitelist_username(chat_id, val)
+                        )
+                        if ok:
+                            removed += 1
+                pending_inputs.pop(user.id, None)
+                text, kb = _build_whitelist_view(db, chat_id, 0)
+                await message.answer(
+                    f"✅ 已移出 {removed} 项白名单。\n\n{text}",
+                    reply_markup=kb,
+                    parse_mode="HTML",
+                )
+            elif mode == "deladmin":
+                admins = sorted(db.get_bot_admins(chat_id))
+                for idx in dict.fromkeys(indices):
+                    if 1 <= idx <= len(admins) and db.remove_bot_admin(chat_id, admins[idx - 1]):
+                        removed += 1
+                pending_inputs.pop(user.id, None)
+                text, kb = _build_admins_view(db, chat_id, 0)
+                await message.answer(
+                    f"✅ 已移除 {removed} 位群管理员。\n\n{text}",
+                    reply_markup=kb,
+                    parse_mode="HTML",
+                )
+            else:
+                if not _is_global_admin(config, db, user.id):
+                    pending_inputs.pop(user.id, None)
+                    await message.answer("❌ 仅全局管理员可操作。")
+                    return
+                admins = sorted(db.get_bot_admins(0))
+                for idx in dict.fromkeys(indices):
+                    if 1 <= idx <= len(admins) and db.remove_bot_admin(0, admins[idx - 1]):
+                        removed += 1
+                pending_inputs.pop(user.id, None)
+                text, kb = _build_global_admins_view(config, db, 0)
+                await message.answer(
+                    f"✅ 已移除 {removed} 位全局管理员。\n\n{text}",
+                    reply_markup=kb,
+                    parse_mode="HTML",
+                )
             return
 
         if mode == "wl":
