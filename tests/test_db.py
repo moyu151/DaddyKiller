@@ -119,6 +119,44 @@ class TestDatabase(unittest.TestCase):
         self.assertTrue(self.db.remove_bot_admin(-100555, 9002))
         self.assertEqual(self.db.get_bot_admins(-100555), set())
 
+    def test_global_settings_inheritance_and_toggle(self) -> None:
+        g1 = -100101
+        g2 = -100102
+        self.db.upsert_group(g1, "群1")
+        self.db.upsert_group(g2, "群2")
+
+        # Global settings & rules (chat_id=0)
+        self.db.set_setting(0, "max_length", 80)
+        self.db.set_setting(g2, "max_length", 120)
+        self.db.add_keyword(0, "全局词")
+        self.db.add_keyword(g1, "群1词")
+        self.db.add_regex(0, r"global\d+")
+        self.db.add_whitelist_username(0, "@global_bot")
+        self.db.add_whitelist_user(0, 8888)
+
+        # When global_enabled=True: g1 inherits 80, g2 keeps its override 120
+        self.assertTrue(self.db.is_global_enabled())
+        self.assertEqual(self.db.get_settings(g1)["max_length"], 80)
+        self.assertEqual(self.db.get_settings(g2)["max_length"], 120)
+        self.assertEqual(self.db.get_effective_keywords(g1), ["全局词", "群1词"])
+        self.assertEqual(self.db.get_effective_regexes(g1), [r"global\d+"])
+        self.assertIn("global_bot", self.db.get_effective_whitelist_usernames(g1))
+        self.assertIn(8888, self.db.get_effective_whitelist_users(g1))
+
+        # When global_enabled=False: groups ignore global settings/rules, keep own enabled=1
+        self.db.set_global_enabled(False)
+        self.assertEqual(self.db.get_settings(g1)["enabled"], 1)
+        self.assertEqual(self.db.get_settings(g1)["max_length"], 60)
+        self.assertEqual(self.db.get_effective_keywords(g1), ["群1词"])
+        self.assertEqual(self.db.get_effective_regexes(g1), [])
+        self.assertEqual(self.db.get_effective_whitelist_users(g1), set())
+
+        # Re-enable and sync global settings to all groups (clears g2's 120 override)
+        self.db.set_global_enabled(True)
+        synced = self.db.sync_global_settings_to_all_groups()
+        self.assertEqual(synced, 2)
+        self.assertEqual(self.db.get_settings(g2)["max_length"], 80)
+
 
 if __name__ == "__main__":
     unittest.main()

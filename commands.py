@@ -357,14 +357,14 @@ def create_commands_router(
                         )
                     )
 
-        wl_usernames = db.get_whitelist_usernames(chat_id) | await admin_cache.get_admin_usernames(
-            bot, chat_id
-        )
+        wl_usernames = db.get_effective_whitelist_usernames(
+            chat_id
+        ) | await admin_cache.get_admin_usernames(bot, chat_id)
         result = detector.check(
             MessageInput(chat_id=chat_id, user_id=0, text=sample, entities=entities),
             db.get_settings(chat_id),
-            custom_keywords=db.get_keywords(chat_id),
-            custom_regexes=db.get_regexes(chat_id),
+            custom_keywords=db.get_effective_keywords(chat_id),
+            custom_regexes=db.get_effective_regexes(chat_id),
             whitelist_usernames=wl_usernames,
             dry_run=True,
         )

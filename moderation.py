@@ -154,12 +154,14 @@ def create_moderation_router(
         ):
             return True
 
-        # 2. Group whitelist_users
-        if user.id in db.get_whitelist_users(chat_id):
+        # 2. Group + global whitelist_users
+        if user.id in db.get_effective_whitelist_users(chat_id):
             return True
 
-        # 3. Group whitelist_usernames (case-insensitive; e.g. group's own search bots)
-        if user.username and user.username.lower() in db.get_whitelist_usernames(chat_id):
+        # 3. Group + global whitelist_usernames (case-insensitive; e.g. search bots)
+        if user.username and user.username.lower() in db.get_effective_whitelist_usernames(
+            chat_id
+        ):
             return True
 
         # 4. Group owner / administrators (120s TTL cache)
@@ -182,14 +184,14 @@ def create_moderation_router(
             return
 
         msg_input = _build_message_input(message)
-        wl_usernames = db.get_whitelist_usernames(chat_id) | await admin_cache.get_admin_usernames(
-            bot, chat_id
-        )
+        wl_usernames = db.get_effective_whitelist_usernames(
+            chat_id
+        ) | await admin_cache.get_admin_usernames(bot, chat_id)
         result = detector.check(
             msg_input,
             settings,
-            custom_keywords=db.get_keywords(chat_id),
-            custom_regexes=db.get_regexes(chat_id),
+            custom_keywords=db.get_effective_keywords(chat_id),
+            custom_regexes=db.get_effective_regexes(chat_id),
             whitelist_usernames=wl_usernames,
         )
         if not result.blocked:

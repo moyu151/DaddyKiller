@@ -168,7 +168,7 @@ def _build_groups_view(
         rows = [[InlineKeyboardButton(text="🔄 重新检测", callback_data="dk:groups")]]
         if is_global:
             rows.append(
-                [InlineKeyboardButton(text="👑 全局管理员", callback_data="dk:gadmins:0")]
+                [InlineKeyboardButton(text="🌐 全局设置", callback_data="dk:global")]
             )
         return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -185,7 +185,7 @@ def _build_groups_view(
     bottom_row = [InlineKeyboardButton(text="🔄 刷新群列表", callback_data="dk:groups")]
     if is_global:
         bottom_row.append(
-            InlineKeyboardButton(text="👑 全局管理员", callback_data="dk:gadmins:0")
+            InlineKeyboardButton(text="🌐 全局设置", callback_data="dk:global")
         )
     rows.append(bottom_row)
     text = (
@@ -193,6 +193,68 @@ def _build_groups_view(
         f"请选择要管理的群组（共 {len(groups)} 个）："
     )
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _build_global_view(
+    config: Config, db: Database
+) -> tuple[str, InlineKeyboardMarkup]:
+    g_enabled = db.is_global_enabled()
+    s = db.get_settings(0)
+    kw_count = len(db.get_keywords(0))
+    re_count = len(db.get_regexes(0))
+    wl_count = len(db.get_whitelist_users(0)) + len(db.get_whitelist_usernames(0))
+    admin_count = len(config.super_admins | db.get_bot_admins(0))
+    group_count = len(db.get_groups())
+
+    state_str = "✅ 已生效于所有群" if g_enabled else "⏸ 已暂停（各群独立运行）"
+    act_str = _ACTION_LABELS.get(str(s["action"]), str(s["action"]))
+
+    text = (
+        "<b>🌐 全局控制面板</b>\n\n"
+        f"• 全局规则总闸：{state_str}\n"
+        f"  <i>（仅控制全局配置/词库/正则/白名单是否对所有群生效，不影响单群自身开关）</i>\n"
+        f"• 全局默认处置：<b>{act_str}</b>（禁言 {s['mute_minutes']} 分 / 复读 {s['repeat_limit']} 条）\n"
+        f"• 全局规则：违禁词 {kw_count} · 正则 {re_count} · 白名单 {wl_count} · 管理员 {admin_count}\n"
+        f"• 当前托管群组：{group_count} 个"
+    )
+
+    tog_label = "⏸ 暂停全局生效" if g_enabled else "▶️ 开启全局生效"
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=tog_label, callback_data="dk:togg")],
+            [
+                InlineKeyboardButton(
+                    text="🗑 全局默认拦截删除", callback_data="dk:sw:0"
+                ),
+                InlineKeyboardButton(
+                    text="⚙️ 全局默认阈值惩罚", callback_data="dk:lim:0"
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text=f"🚫 全局违禁词 ({kw_count})", callback_data="dk:words:0:0"
+                ),
+                InlineKeyboardButton(
+                    text=f"🧩 全局正则 ({re_count})", callback_data="dk:regex:0:0"
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text=f"✅ 全局白名单 ({wl_count})", callback_data="dk:wl:0:0"
+                ),
+                InlineKeyboardButton(
+                    text=f"👑 全局管理员 ({admin_count})", callback_data="dk:gadmins:0"
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="📤 一键同步默认配置到所有群", callback_data="dk:gsync_ask"
+                )
+            ],
+            [InlineKeyboardButton(text="🔙 返回群列表", callback_data="dk:groups")],
+        ]
+    )
+    return text, kb
 
 
 def _build_main_view(db: Database, chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
@@ -775,8 +837,8 @@ def _build_global_admins_view(
                 callback_data="dk:ask:0:gadmin",
             ),
             InlineKeyboardButton(
-                text="🔙 返回群列表",
-                callback_data="dk:groups",
+                text="🔙 返回全局设置",
+                callback_data="dk:global",
             ),
         ]
     )
@@ -905,6 +967,63 @@ def create_panel_router(
             await callback.answer()
             return
 
+        if action == "global":
+            if not _is_global_admin(config, db, user.id):
+                await callback.answer("❌ 仅全局管理员可操作", show_alert=True)
+                return
+            pending_inputs.pop(user.id, None)
+            text, kb = _build_global_view(config, db)
+            await _safe_edit(callback, text, kb)
+            await callback.answer()
+            return
+
+        if action == "togg":
+            if not _is_global_admin(config, db, user.id):
+                await callback.answer("❌ 仅全局管理员可操作", show_alert=True)
+                return
+            new_state = not db.is_global_enabled()
+            db.set_global_enabled(new_state)
+            text, kb = _build_global_view(config, db)
+            await _safe_edit(callback, text, kb)
+            await callback.answer("全局规则已生效于所有群" if new_state else "已暂停全局规则")
+            return
+
+        if action == "gsync_ask":
+            if not _is_global_admin(config, db, user.id):
+                await callback.answer("❌ 仅全局管理员可操作", show_alert=True)
+                return
+            group_count = len(db.get_groups())
+            kb = InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(
+                            text=f"⚠️ 确认覆盖全部 {group_count} 个群的开关与阈值",
+                            callback_data="dk:gsync_do",
+                        )
+                    ],
+                    [InlineKeyboardButton(text="❌ 取消", callback_data="dk:global")],
+                ]
+            )
+            await _safe_edit(
+                callback,
+                "<b>📤 一键同步确认</b>\n\n"
+                f"确定将当前全局默认开关与阈值应用到全部 <b>{group_count}</b> 个群吗？\n"
+                "（将清除各群此前单独修改过的开关/阈值覆盖项，词库/正则/白名单不受影响）",
+                kb,
+            )
+            await callback.answer()
+            return
+
+        if action == "gsync_do":
+            if not _is_global_admin(config, db, user.id):
+                await callback.answer("❌ 仅全局管理员可操作", show_alert=True)
+                return
+            count = db.sync_global_settings_to_all_groups()
+            text, kb = _build_global_view(config, db)
+            await _safe_edit(callback, text, kb)
+            await callback.answer(f"已同步至全部 {count} 个群", show_alert=True)
+            return
+
         if action == "gadmins":
             if not _is_global_admin(config, db, user.id):
                 await callback.answer("❌ 仅全局管理员可操作", show_alert=True)
@@ -940,7 +1059,10 @@ def create_panel_router(
 
         if action == "main":
             pending_inputs.pop(user.id, None)
-            text, kb = _build_main_view(db, chat_id)
+            if chat_id == 0:
+                text, kb = _build_global_view(config, db)
+            else:
+                text, kb = _build_main_view(db, chat_id)
             await _safe_edit(callback, text, kb)
             await callback.answer()
             return
@@ -1277,14 +1399,14 @@ def create_panel_router(
                                 url=ent.url or "",
                             )
                         )
-            wl_usernames = db.get_whitelist_usernames(
+            wl_usernames = db.get_effective_whitelist_usernames(
                 chat_id
             ) | await admin_cache.get_admin_usernames(bot, chat_id)
             result = detector.check(
                 MessageInput(chat_id=chat_id, user_id=0, text=raw, entities=entities),
                 db.get_settings(chat_id),
-                custom_keywords=db.get_keywords(chat_id),
-                custom_regexes=db.get_regexes(chat_id),
+                custom_keywords=db.get_effective_keywords(chat_id),
+                custom_regexes=db.get_effective_regexes(chat_id),
                 whitelist_usernames=wl_usernames,
                 dry_run=True,
             )

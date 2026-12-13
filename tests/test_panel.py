@@ -15,6 +15,7 @@ from panel import (
     _build_builtin_regexes_view,
     _build_builtin_words_view,
     _build_global_admins_view,
+    _build_global_view,
     _build_groups_view,
     _build_limits_view,
     _build_main_view,
@@ -72,6 +73,12 @@ class TestPanelViews(unittest.TestCase):
             _build_whitelist_view(self.db, self.chat_id, 0),
             _build_admins_view(self.db, self.chat_id, 0),
             _build_global_admins_view(cfg, self.db, 0),
+            _build_global_view(cfg, self.db),
+            _build_switches_view(self.db, 0),
+            _build_limits_view(self.db, 0),
+            _build_words_view(self.db, 0, 0),
+            _build_regexes_view(self.db, 0, 0),
+            _build_whitelist_view(self.db, 0, 0),
         ):
             self.assertTrue(text)
             self._assert_callbacks_valid(kb)

@@ -232,10 +232,19 @@ class Database:
 
     def get_settings(self, chat_id: int) -> dict[str, Any]:
         settings: dict[str, Any] = dict(DEFAULT_SETTINGS)
-        rows = self._conn.execute(
-            "SELECT key, value FROM group_settings WHERE chat_id = ?",
-            (chat_id,),
-        ).fetchall()
+        rows = []
+        if chat_id != 0 and self.is_global_enabled():
+            rows.extend(
+                self._conn.execute(
+                    "SELECT key, value FROM group_settings WHERE chat_id = 0"
+                ).fetchall()
+            )
+        rows.extend(
+            self._conn.execute(
+                "SELECT key, value FROM group_settings WHERE chat_id = ?",
+                (chat_id,),
+            ).fetchall()
+        )
         for row in rows:
             key = row["key"]
             if key not in DEFAULT_SETTINGS:
@@ -286,6 +295,11 @@ class Database:
         ).fetchall()
         return [row["word"] for row in rows]
 
+    def get_effective_keywords(self, chat_id: int) -> list[str]:
+        if chat_id == 0 or not self.is_global_enabled():
+            return self.get_keywords(chat_id)
+        return list(dict.fromkeys(self.get_keywords(0) + self.get_keywords(chat_id)))
+
     # ── Regex Rules ─────────────────────────────────────────────────────
 
     def add_regex(self, chat_id: int, pattern: str) -> bool:
@@ -310,6 +324,11 @@ class Database:
             (chat_id,),
         ).fetchall()
         return [row["pattern"] for row in rows]
+
+    def get_effective_regexes(self, chat_id: int) -> list[str]:
+        if chat_id == 0 or not self.is_global_enabled():
+            return self.get_regexes(chat_id)
+        return list(dict.fromkeys(self.get_regexes(0) + self.get_regexes(chat_id)))
 
     # ── Whitelists ──────────────────────────────────────────────────────
 
@@ -341,6 +360,11 @@ class Database:
         ).fetchall()
         return {int(row["user_id"]) for row in rows}
 
+    def get_effective_whitelist_users(self, chat_id: int) -> set[int]:
+        if chat_id == 0 or not self.is_global_enabled():
+            return self.get_whitelist_users(chat_id)
+        return self.get_whitelist_users(0) | self.get_whitelist_users(chat_id)
+
     def add_whitelist_username(self, chat_id: int, username: str) -> bool:
         clean = username.lstrip("@").strip().lower()
         if not clean:
@@ -369,6 +393,11 @@ class Database:
             (chat_id,),
         ).fetchall()
         return {str(row["username"]).lower() for row in rows}
+
+    def get_effective_whitelist_usernames(self, chat_id: int) -> set[str]:
+        if chat_id == 0 or not self.is_global_enabled():
+            return self.get_whitelist_usernames(chat_id)
+        return self.get_whitelist_usernames(0) | self.get_whitelist_usernames(chat_id)
 
     # ── Strikes ─────────────────────────────────────────────────────────
 
@@ -469,12 +498,27 @@ class Database:
         return [(int(r["chat_id"]), str(r["title"])) for r in rows]
 
     def get_group_title(self, chat_id: int) -> str:
+        if chat_id == 0:
+            return "🌐 全局设置"
         if chat_id in self._seen_groups:
             return self._seen_groups[chat_id]
         row = self._conn.execute(
             "SELECT title FROM groups WHERE chat_id = ?", (chat_id,)
         ).fetchone()
         return str(row["title"]) if row else str(chat_id)
+
+    def is_global_enabled(self) -> bool:
+        val = self.get_meta("global_enabled")
+        return val != "0"
+
+    def set_global_enabled(self, enabled: bool) -> None:
+        self.set_meta("global_enabled", "1" if enabled else "0")
+
+    def sync_global_settings_to_all_groups(self) -> int:
+        """Clear per-group overrides so all groups inherit global (chat_id=0) settings."""
+        self._conn.execute("DELETE FROM group_settings WHERE chat_id != 0")
+        self._conn.commit()
+        return len(self._seen_groups)
 
     # ── Panel Users & Bot Meta ──────────────────────────────────────────
 
