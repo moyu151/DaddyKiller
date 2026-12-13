@@ -160,9 +160,9 @@ class TestDatabase(unittest.TestCase):
         self.assertEqual(self.db.get_effective_regexes(g1), [])
         self.assertEqual(self.db.get_effective_whitelist_users(g1), set())
 
-        # Global keywords are pre-seeded; default global regexes are empty
+        # Global keywords are pre-seeded; only manually added global regex exists
         self.assertGreater(len(self.db.get_keywords(0)), 50)
-        self.assertEqual(self.db.get_regexes(0), [])
+        self.assertEqual(self.db.get_regexes(0), [r"global\d+"])
 
         # Re-enable and sync global settings to all groups (clears g2's 120 override)
         self.db.set_global_enabled(True)
