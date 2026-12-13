@@ -488,7 +488,11 @@ def _build_whitelist_view(
             ),
         ]
     )
-    hint = "点击条目即可移出白名单。" if items else "当前暂无白名单成员/机器人。"
+    hint = (
+        "已自动包含本群所有 Telegram 管理员（无需手动加白）；\n点击下方条目可移出手动白名单。"
+        if items
+        else "已自动包含本群所有 Telegram 管理员（无需手动加白）；\n当前暂无额外手动白名单。"
+    )
     text = (
         f"<b>✅ 白名单管理 ({total} 项) — {title}</b>\n"
         f"第 {page + 1}/{max_page + 1} 页 · {hint}"
@@ -977,12 +981,15 @@ def create_panel_router(
                                 url=ent.url or "",
                             )
                         )
+            wl_usernames = db.get_whitelist_usernames(
+                chat_id
+            ) | await admin_cache.get_admin_usernames(bot, chat_id)
             result = detector.check(
                 MessageInput(chat_id=chat_id, user_id=0, text=raw, entities=entities),
                 db.get_settings(chat_id),
                 custom_keywords=db.get_keywords(chat_id),
                 custom_regexes=db.get_regexes(chat_id),
-                whitelist_usernames=db.get_whitelist_usernames(chat_id),
+                whitelist_usernames=wl_usernames,
                 dry_run=True,
             )
             kb = InlineKeyboardMarkup(

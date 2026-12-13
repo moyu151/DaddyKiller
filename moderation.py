@@ -181,12 +181,15 @@ def create_moderation_router(
             return
 
         msg_input = _build_message_input(message)
+        wl_usernames = db.get_whitelist_usernames(chat_id) | await admin_cache.get_admin_usernames(
+            bot, chat_id
+        )
         result = detector.check(
             msg_input,
             settings,
             custom_keywords=db.get_keywords(chat_id),
             custom_regexes=db.get_regexes(chat_id),
-            whitelist_usernames=db.get_whitelist_usernames(chat_id),
+            whitelist_usernames=wl_usernames,
         )
         if not result.blocked:
             return
