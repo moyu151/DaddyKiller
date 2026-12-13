@@ -14,7 +14,13 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramAPIError
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import (
+    BotCommand,
+    BotCommandScopeAllChatAdministrators,
+    BotCommandScopeAllPrivateChats,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+)
 
 from admin_cache import AdminCache
 from commands import create_commands_router
@@ -55,6 +61,36 @@ def _get_git_revision() -> tuple[str, str]:
         return sha, subject
     except Exception:
         return "", ""
+
+
+async def _register_bot_commands(bot: Bot, logger: logging.Logger) -> None:
+    """Register Telegram '/' command menus for private chats and group admins."""
+    try:
+        await bot.set_my_commands(
+            commands=[
+                BotCommand(command="start", description="打开控制面板与底部快捷栏"),
+                BotCommand(command="panel", description="选择/切换管理群组"),
+                BotCommand(command="help", description="查看使用说明"),
+            ],
+            scope=BotCommandScopeAllPrivateChats(),
+        )
+        await bot.set_my_commands(
+            commands=[
+                BotCommand(command="panel", description="前往私聊设置面板"),
+                BotCommand(command="status", description="查看群状态与拦截统计"),
+                BotCommand(command="wl", description="快捷加入白名单（支持回复）"),
+                BotCommand(command="unwl", description="移出白名单"),
+                BotCommand(command="addadmin", description="授权本群机器人管理员"),
+                BotCommand(command="deladmin", description="移除本群机器人管理员"),
+                BotCommand(command="del", description="回复消息快捷删除"),
+                BotCommand(command="mute", description="回复消息快捷禁言"),
+                BotCommand(command="ban", description="回复消息快捷封禁"),
+                BotCommand(command="test", description="离线测试拦截规则"),
+            ],
+            scope=BotCommandScopeAllChatAdministrators(),
+        )
+    except TelegramAPIError as exc:
+        logger.debug("Failed to register bot commands: %s", exc)
 
 
 async def _notify_admins_on_startup(
@@ -138,6 +174,7 @@ async def main() -> None:
         config.admin_cache_ttl,
     )
 
+    await _register_bot_commands(bot, logger)
     startup_task = asyncio.create_task(
         _notify_admins_on_startup(bot, config.super_admins, db, logger)
     )

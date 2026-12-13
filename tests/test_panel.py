@@ -7,6 +7,7 @@ from pathlib import Path
 from config import Config
 from db import Database
 from panel import (
+    BOTTOM_KEYBOARD,
     _BOOL_LABELS,
     _NUM_META,
     _build_admins_view,
@@ -17,6 +18,7 @@ from panel import (
     _build_limits_view,
     _build_main_view,
     _build_num_editor_view,
+    _build_overview_status_text,
     _build_regexes_view,
     _build_switches_view,
     _build_whitelist_view,
@@ -79,6 +81,12 @@ class TestPanelViews(unittest.TestCase):
         # Verify all 9 boolean switches are rendered
         _, sw_kb = _build_switches_view(self.db, self.chat_id)
         self.assertEqual(len(sw_kb.inline_keyboard), len(_BOOL_LABELS) + 1)
+
+        # Verify persistent bottom keyboard & overview status
+        self.assertTrue(BOTTOM_KEYBOARD.is_persistent)
+        self.assertEqual(len(BOTTOM_KEYBOARD.keyboard), 2)
+        overview = _build_overview_status_text(self.db, [(self.chat_id, "中文搜索测试群")])
+        self.assertIn("中文搜索测试群", overview)
 
 
 if __name__ == "__main__":

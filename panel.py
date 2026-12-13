@@ -14,7 +14,9 @@ from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    KeyboardButton,
     Message,
+    ReplyKeyboardMarkup,
 )
 
 from admin_cache import AdminCache
@@ -53,6 +55,49 @@ _ACTION_LABELS: dict[str, str] = {
 }
 
 _ACTION_ORDER: tuple[str, ...] = ("delete", "delete_mute", "delete_ban")
+
+_BTN_PANEL = "🛡 控制面板"
+_BTN_GROUPS = "💬 切换群组"
+_BTN_STATUS = "🔄 刷新状态"
+_BTN_HELP = "📖 使用说明"
+
+BOTTOM_KEYBOARD = ReplyKeyboardMarkup(
+    keyboard=[
+        [KeyboardButton(text=_BTN_PANEL), KeyboardButton(text=_BTN_GROUPS)],
+        [KeyboardButton(text=_BTN_STATUS), KeyboardButton(text=_BTN_HELP)],
+    ],
+    resize_keyboard=True,
+    is_persistent=True,
+)
+
+_PRIVATE_HELP_TEXT = (
+    "<b>📖 DaddyKillerBOT 使用说明</b>\n\n"
+    "• <b>私聊机器人</b>：通过下方快捷按钮或内联面板完成所有配置（开关、阈值、惩罚、词库、正则、白名单、管理员、离线测试）。\n"
+    "• <b>群内快捷命令</b>（仅管理员可用）：\n"
+    "  <code>/panel</code> — 一键跳转私聊设置面板\n"
+    "  <code>/status</code> — 查看群状态与拦截统计\n"
+    "  <code>/wl</code> / <code>/unwl</code> — 回复消息或传 <code>@username</code> 快捷白名单\n"
+    "  <code>/addadmin</code> / <code>/deladmin</code> — 快捷授权/移除群管理员\n"
+    "  <code>/del</code> · <code>/mute [分]</code> · <code>/ban</code> — 回复消息快捷处置\n"
+    "  <code>/test &lt;文本&gt;</code> — 群内快速离线检测"
+)
+
+
+def _build_overview_status_text(
+    db: Database, groups: list[tuple[int, str]]
+) -> str:
+    if not groups:
+        return "<b>📊 群组状态总览</b>\n\n暂未检测到托管群组。"
+    lines = [f"<b>📊 群组状态总览（共 {len(groups)} 个）</b>\n"]
+    for chat_id, title in groups[:20]:
+        s = db.get_settings(chat_id)
+        st = db.get_stats(chat_id)
+        icon = "✅" if int(s["enabled"]) else "⏸"
+        lines.append(
+            f"{icon} <b>{html.escape(title)}</b>\n"
+            f"   删帖 {st.deleted_count} · 禁言 {st.muted_count} · 封禁 {st.banned_count}"
+        )
+    return "\n".join(lines)
 
 
 @dataclass(slots=True)
@@ -762,17 +807,29 @@ def create_panel_router(
                 bot, config, db, admin_cache, target_chat_id, user.id
             ):
                 db.add_panel_user(user.id)
+                await message.answer(
+                    "👋 已打开群组设置面板：",
+                    reply_markup=BOTTOM_KEYBOARD,
+                )
                 text, kb = _build_main_view(db, target_chat_id)
                 await message.answer(text, reply_markup=kb, parse_mode="HTML")
                 return
             if target_chat_id:
-                await message.answer("❌ 你不是该群管理员，无法管理此群。")
+                await message.answer(
+                    "❌ 你不是该群管理员，无法管理此群。",
+                    reply_markup=BOTTOM_KEYBOARD,
+                )
                 return
 
         groups = await _managed_groups_for_user(bot, config, db, admin_cache, user.id)
         is_global = _is_global_admin(config, db, user.id)
         if is_global or groups:
             db.add_panel_user(user.id)
+        await message.answer(
+            "👋 欢迎使用 <b>DaddyKillerBOT</b>，底部已固定常用快捷按钮：",
+            reply_markup=BOTTOM_KEYBOARD,
+            parse_mode="HTML",
+        )
         if len(groups) == 1 and not is_global:
             text, kb = _build_main_view(db, groups[0][0])
             await message.answer(text, reply_markup=kb, parse_mode="HTML")
@@ -780,6 +837,17 @@ def create_panel_router(
 
         text, kb = _build_groups_view(groups, is_global=is_global)
         await message.answer(text, reply_markup=kb, parse_mode="HTML")
+
+    @router.message(F.chat.type == "private", Command("help"))
+    async def pm_help(message: Message) -> None:
+        user = message.from_user
+        if user is not None:
+            pending_inputs.pop(user.id, None)
+        await message.answer(
+            _PRIVATE_HELP_TEXT,
+            reply_markup=BOTTOM_KEYBOARD,
+            parse_mode="HTML",
+        )
 
     @router.callback_query(F.data.startswith("dk:"))
     async def on_panel_callback(callback: CallbackQuery, bot: Bot) -> None:
@@ -1093,6 +1161,41 @@ def create_panel_router(
     async def pm_text_input(message: Message, bot: Bot) -> None:
         user = message.from_user
         if user is None:
+            return
+
+        raw_btn = (message.text or "").strip()
+        if raw_btn in (_BTN_PANEL, _BTN_GROUPS, _BTN_STATUS, _BTN_HELP):
+            pending_inputs.pop(user.id, None)
+            groups = await _managed_groups_for_user(bot, config, db, admin_cache, user.id)
+            is_global = _is_global_admin(config, db, user.id)
+            if is_global or groups:
+                db.add_panel_user(user.id)
+
+            if raw_btn == _BTN_HELP:
+                await message.answer(
+                    _PRIVATE_HELP_TEXT,
+                    reply_markup=BOTTOM_KEYBOARD,
+                    parse_mode="HTML",
+                )
+                return
+
+            if raw_btn == _BTN_STATUS:
+                status_text = _build_overview_status_text(db, groups)
+                kb = InlineKeyboardMarkup(
+                    inline_keyboard=[
+                        [InlineKeyboardButton(text="⚙️ 打开控制面板", callback_data="dk:groups")]
+                    ]
+                )
+                await message.answer(status_text, reply_markup=kb, parse_mode="HTML")
+                return
+
+            if raw_btn == _BTN_PANEL and len(groups) == 1 and not is_global:
+                text, kb = _build_main_view(db, groups[0][0])
+                await message.answer(text, reply_markup=kb, parse_mode="HTML")
+                return
+
+            text, kb = _build_groups_view(groups, is_global=is_global)
+            await message.answer(text, reply_markup=kb, parse_mode="HTML")
             return
 
         pending = pending_inputs.get(user.id)
