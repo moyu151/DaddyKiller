@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from rules import DEFAULT_GLOBAL_REGEXES, RAW_BUILTIN_KEYWORDS
+from rules import _LEGACY_SEEDED_REGEXES, DEFAULT_GLOBAL_REGEXES, RAW_BUILTIN_KEYWORDS
 
 
 VALID_ACTIONS: frozenset[str] = frozenset({"delete", "delete_mute", "delete_perm_mute"})
@@ -233,24 +233,38 @@ class Database:
         self._seed_global_defaults()
 
     def _seed_global_defaults(self) -> None:
-        """Seed built-in keywords and regexes into global rules (chat_id=0) once."""
-        if self.get_meta("seeded_global_defaults") == "1":
-            return
-        self._conn.executemany(
-            "INSERT OR IGNORE INTO keywords (chat_id, word) VALUES (0, ?)",
-            [(w,) for w in RAW_BUILTIN_KEYWORDS],
-        )
-        self._conn.executemany(
-            "INSERT OR IGNORE INTO regex_rules (chat_id, pattern) VALUES (0, ?)",
-            [(p,) for p in DEFAULT_GLOBAL_REGEXES],
-        )
-        self._conn.execute(
-            """
-            INSERT INTO bot_meta (key, value) VALUES ('seeded_global_defaults', '1')
-            ON CONFLICT(key) DO UPDATE SET value = '1'
-            """
-        )
-        self._conn.commit()
+        """Seed built-in keywords into global rules (chat_id=0) once."""
+        if self.get_meta("seeded_global_defaults") != "1":
+            self._conn.executemany(
+                "INSERT OR IGNORE INTO keywords (chat_id, word) VALUES (0, ?)",
+                [(w,) for w in RAW_BUILTIN_KEYWORDS],
+            )
+            if DEFAULT_GLOBAL_REGEXES:
+                self._conn.executemany(
+                    "INSERT OR IGNORE INTO regex_rules (chat_id, pattern) VALUES (0, ?)",
+                    [(p,) for p in DEFAULT_GLOBAL_REGEXES],
+                )
+            self._conn.execute(
+                """
+                INSERT INTO bot_meta (key, value) VALUES ('seeded_global_defaults', '1')
+                ON CONFLICT(key) DO UPDATE SET value = '1'
+                """
+            )
+            self._conn.commit()
+
+        # One-time cleanup of previously seeded default regexes
+        if self.get_meta("cleared_initial_regexes") != "1":
+            self._conn.executemany(
+                "DELETE FROM regex_rules WHERE chat_id = 0 AND pattern = ?",
+                [(p,) for p in _LEGACY_SEEDED_REGEXES],
+            )
+            self._conn.execute(
+                """
+                INSERT INTO bot_meta (key, value) VALUES ('cleared_initial_regexes', '1')
+                ON CONFLICT(key) DO UPDATE SET value = '1'
+                """
+            )
+            self._conn.commit()
 
     def close(self) -> None:
         self._conn.close()

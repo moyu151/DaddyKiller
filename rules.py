@@ -139,7 +139,9 @@ BUILTIN_REGEX_DEFS: tuple[tuple[str, str, str, str], ...] = (
     ),
 )
 
-DEFAULT_GLOBAL_REGEXES: tuple[str, ...] = (
+DEFAULT_GLOBAL_REGEXES: tuple[str, ...] = ()
+
+_LEGACY_SEEDED_REGEXES: tuple[str, ...] = (
     CONTACT_NORMALIZED_RE.pattern,
     CONTACT_COMPACT_RE.pattern,
     PHONE_NORMALIZED_RE.pattern,

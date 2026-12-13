@@ -4,7 +4,7 @@ import unittest
 
 from db import DEFAULT_SETTINGS
 from detector import Detector, EntityInfo, MessageInput
-from rules import DEFAULT_GLOBAL_REGEXES, RAW_BUILTIN_KEYWORDS
+from rules import _LEGACY_SEEDED_REGEXES, RAW_BUILTIN_KEYWORDS
 
 
 class TestDetector(unittest.TestCase):
@@ -12,7 +12,7 @@ class TestDetector(unittest.TestCase):
         self.detector = Detector()
         self.settings = dict(DEFAULT_SETTINGS)
         self.default_keywords = list(RAW_BUILTIN_KEYWORDS)
-        self.default_regexes = list(DEFAULT_GLOBAL_REGEXES)
+        self.default_regexes = list(_LEGACY_SEEDED_REGEXES)
 
     def _msg(self, text: str = "", user_id: int = 10001, **kwargs) -> MessageInput:
         return MessageInput(chat_id=-1001, user_id=user_id, text=text, **kwargs)
