@@ -84,7 +84,7 @@ _PRIVATE_HELP_TEXT = (
     "  <code>/status</code> — 查看群状态与拦截统计\n"
     "  <code>/wl</code> / <code>/unwl</code> — 回复消息或传 <code>@username</code> 快捷白名单\n"
     "  <code>/addadmin</code> / <code>/deladmin</code> — 快捷授权/移除群管理员\n"
-    "  <code>/del</code> · <code>/mute [分]</code> · <code>/ban</code> — 回复消息快捷处置\n"
+    "  <code>/del</code> · <code>/mute [分]</code> · <code>/pmute</code> · <code>/unmute</code> — 回复消息快捷处置\n"
     "  <code>/test &lt;文本&gt;</code> — 群内快速离线检测"
 )
 
@@ -844,6 +844,40 @@ def create_panel_router(
 
         text, kb = _build_groups_view(groups, is_global=is_global)
         await message.answer(text, reply_markup=kb, parse_mode="HTML")
+
+    @router.message(F.chat.type == "private", Command("global"))
+    async def pm_global(message: Message) -> None:
+        user = message.from_user
+        if user is None:
+            return
+        pending_inputs.pop(user.id, None)
+        if not _is_global_admin(config, db, user.id):
+            await message.answer("⛔ 仅全局管理员可打开全局设置。")
+            return
+        db.add_panel_user(user.id)
+        text, kb = _build_global_view(config, db)
+        await message.answer(text, reply_markup=kb, parse_mode="HTML")
+
+    @router.message(F.chat.type == "private", Command("status"))
+    async def pm_status(message: Message, bot: Bot) -> None:
+        user = message.from_user
+        if user is None:
+            return
+        pending_inputs.pop(user.id, None)
+        if not _is_any_listed_admin(config, db, user.id):
+            await message.answer(
+                "⛔ 本机器人为私有部署，仅限管理员名单用户使用。",
+                reply_markup=ReplyKeyboardRemove(),
+            )
+            return
+        groups = await _managed_groups_for_user(bot, config, db, admin_cache, user.id)
+        status_text = _build_overview_status_text(db, groups)
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="⚙️ 打开控制面板", callback_data="dk:groups")]
+            ]
+        )
+        await message.answer(status_text, reply_markup=kb, parse_mode="HTML")
 
     @router.message(F.chat.type == "private", Command("help"))
     async def pm_help(message: Message) -> None:

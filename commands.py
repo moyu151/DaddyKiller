@@ -144,7 +144,7 @@ def create_commands_router(
             "• <code>/status</code> — 查看群状态\n"
             "• <code>/wl [id|@用户名]</code> · <code>/unwl</code> — 快捷白名单\n"
             "• <code>/addadmin [id]</code> · <code>/deladmin [id]</code> — 快捷管理本群机器人管理员\n"
-            "• <code>/del</code> · <code>/mute [分]</code> · <code>/ban</code> — 回复消息快捷处置\n"
+            "• <code>/del</code> · <code>/mute [分]</code> · <code>/pmute</code> · <code>/unmute</code> — 回复消息快捷处置\n"
             "• <code>/test &lt;文本&gt;</code> — 快速测试拦截",
             reply_markup=kb,
             parse_mode="HTML",
@@ -310,13 +310,13 @@ def create_commands_router(
         except TelegramAPIError as exc:
             await message.reply(f"❌ 禁言失败：{html.escape(str(exc))}", parse_mode="HTML")
 
-    @router.message(group_filter, Command("ban"))
-    async def cmd_ban(message: Message, bot: Bot) -> None:
+    @router.message(group_filter, Command("pmute"))
+    async def cmd_pmute(message: Message, bot: Bot) -> None:
         if not await _auth(message, bot):
             return
         reply = message.reply_to_message
         if not reply or not reply.from_user:
-            await message.reply("请回复目标用户的消息后发送 <code>/ban</code>。", parse_mode="HTML")
+            await message.reply("请回复目标用户的消息后发送 <code>/pmute</code>。", parse_mode="HTML")
             return
         chat_id = message.chat.id
         target = reply.from_user
@@ -325,14 +325,54 @@ def create_commands_router(
         except TelegramAPIError:
             pass
         try:
-            await bot.ban_chat_member(chat_id=chat_id, user_id=target.id)
+            await bot.restrict_chat_member(
+                chat_id=chat_id,
+                user_id=target.id,
+                permissions=ChatPermissions(can_send_messages=False),
+            )
             db.record_stat(chat_id, deleted=1, banned=1)
             await message.reply(
-                f"🚫 已封禁 <b>{html.escape(target.full_name)}</b>。",
+                f"🔒 已永久禁言 <b>{html.escape(target.full_name)}</b>。",
                 parse_mode="HTML",
             )
         except TelegramAPIError as exc:
-            await message.reply(f"❌ 封禁失败：{html.escape(str(exc))}", parse_mode="HTML")
+            await message.reply(f"❌ 永久禁言失败：{html.escape(str(exc))}", parse_mode="HTML")
+
+    @router.message(group_filter, Command("unmute"))
+    async def cmd_unmute(message: Message, bot: Bot) -> None:
+        if not await _auth(message, bot):
+            return
+        reply = message.reply_to_message
+        if not reply or not reply.from_user:
+            await message.reply("请回复目标用户的消息后发送 <code>/unmute</code>。", parse_mode="HTML")
+            return
+        chat_id = message.chat.id
+        target = reply.from_user
+        try:
+            await bot.restrict_chat_member(
+                chat_id=chat_id,
+                user_id=target.id,
+                permissions=ChatPermissions(
+                    can_send_messages=True,
+                    can_send_audios=True,
+                    can_send_documents=True,
+                    can_send_photos=True,
+                    can_send_videos=True,
+                    can_send_video_notes=True,
+                    can_send_voice_notes=True,
+                    can_send_polls=True,
+                    can_send_other_messages=True,
+                    can_add_web_page_previews=True,
+                ),
+            )
+            db.reset_strikes(chat_id, target.id)
+            db.reset_mute_strikes(chat_id, target.id)
+            await message.reply(
+                f"🔊 已解除 <b>{html.escape(target.full_name)}</b> 的禁言（违规记录已清零）。",
+                parse_mode="HTML",
+            )
+        except TelegramAPIError as exc:
+            await message.reply(f"❌ 解除禁言失败：{html.escape(str(exc))}", parse_mode="HTML")
 
     @router.message(group_filter, Command("test"))
     async def cmd_test(message: Message, command: CommandObject, bot: Bot) -> None:
