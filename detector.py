@@ -18,7 +18,6 @@ from rules import (
     MENTION_RE,
     PHONE_DIGITS_RE,
     PHONE_NORMALIZED_RE,
-    PROFILE_LINK_RE,
     SPACED_TG_LINK_RE,
     TRC20_WALLET_RE,
 )
@@ -457,20 +456,10 @@ class Detector:
                         detail=pattern,
                     )
 
-        # Layer 12: Sender profile (full_name + username) inspection
+        # Layer 12: Sender profile (full_name + username) inspection — keywords only
         if int(settings.get("check_profile", 1)):
             profile_raw = f"{msg.sender_full_name} {msg.sender_username}".strip()
             if profile_raw:
-                profile_norm = normalize_text(profile_raw)
-                m = PROFILE_LINK_RE.search(profile_norm)
-                if m:
-                    return DetectionResult(
-                        blocked=True,
-                        rule="check_profile",
-                        reason="用户昵称/用户名含广告链接",
-                        detail=m.group(0),
-                        delete_only=True,
-                    )
                 profile_compact = compact_text(profile_raw)
                 if use_builtin_kw:
                     for kw in BUILTIN_KEYWORDS:

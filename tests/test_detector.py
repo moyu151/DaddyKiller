@@ -293,14 +293,13 @@ class TestDetector(unittest.TestCase):
             ).blocked
         )
 
-    # Layer 12: Profile check
+    # Layer 12: Profile check (keywords only)
     def test_layer12_profile_check(self) -> None:
         res_link = self.detector.check(
-            self._msg("搜电影", sender_full_name="免费看片 t.me/badchan"),
+            self._msg("搜电影", sender_full_name="张三 t.me/myblog"),
             self.settings,
         )
-        self.assertTrue(res_link.blocked)
-        self.assertEqual(res_link.rule, "check_profile")
+        self.assertFalse(res_link.blocked)
 
         res_kw = self.detector.check(
             self._msg("搜电影", sender_full_name="专业代开发票"),
@@ -309,6 +308,14 @@ class TestDetector(unittest.TestCase):
         self.assertTrue(res_kw.blocked)
         self.assertEqual(res_kw.rule, "check_profile")
         self.assertTrue(res_kw.delete_only)
+
+        res_custom = self.detector.check(
+            self._msg("搜电影", sender_full_name="定制广告昵称"),
+            self.settings,
+            custom_keywords=["广告昵称"],
+        )
+        self.assertTrue(res_custom.blocked)
+        self.assertEqual(res_custom.rule, "check_profile")
 
     def test_delete_only_flag_separation(self) -> None:
         # Switch rules -> delete_only=True
