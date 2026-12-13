@@ -51,16 +51,13 @@ async def _is_authorized(
     db: Database,
     admin_cache: AdminCache,
 ) -> bool:
+    # Anonymous admin (Telegram masks real user_id as GroupAnonymousBot 1087968824)
     if message.sender_chat and message.sender_chat.id == message.chat.id:
         return True
     user = message.from_user
     if user is None:
         return False
-    return (
-        user.id in config.super_admins
-        or user.id in db.get_bot_admins(0)
-        or user.id in db.get_bot_admins(message.chat.id)
-    )
+    return user.id in config.super_admins or user.id in db.get_bot_admins(0)
 
 
 def _extract_target_from_command(
