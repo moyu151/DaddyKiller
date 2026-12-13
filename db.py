@@ -182,6 +182,15 @@ class Database:
                 title      TEXT NOT NULL DEFAULT '',
                 updated_at INTEGER NOT NULL DEFAULT 0
             );
+
+            CREATE TABLE IF NOT EXISTS panel_users (
+                user_id INTEGER PRIMARY KEY
+            );
+
+            CREATE TABLE IF NOT EXISTS bot_meta (
+                key   TEXT PRIMARY KEY,
+                value TEXT NOT NULL DEFAULT ''
+            );
             """
         )
         self._conn.commit()
@@ -440,3 +449,33 @@ class Database:
             "SELECT title FROM groups WHERE chat_id = ?", (chat_id,)
         ).fetchone()
         return str(row["title"]) if row else str(chat_id)
+
+    # ── Panel Users & Bot Meta ──────────────────────────────────────────
+
+    def add_panel_user(self, user_id: int) -> None:
+        self._conn.execute(
+            "INSERT OR IGNORE INTO panel_users (user_id) VALUES (?)",
+            (user_id,),
+        )
+        self._conn.commit()
+
+    def get_panel_users(self) -> set[int]:
+        rows = self._conn.execute("SELECT user_id FROM panel_users").fetchall()
+        return {int(r["user_id"]) for r in rows}
+
+    def get_meta(self, key: str) -> str:
+        row = self._conn.execute(
+            "SELECT value FROM bot_meta WHERE key = ?", (key,)
+        ).fetchone()
+        return str(row["value"]) if row else ""
+
+    def set_meta(self, key: str, value: str) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO bot_meta (key, value)
+            VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, value),
+        )
+        self._conn.commit()

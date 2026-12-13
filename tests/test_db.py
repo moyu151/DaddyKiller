@@ -99,6 +99,16 @@ class TestDatabase(unittest.TestCase):
         self.db.remove_group(-100111)
         self.assertEqual(self.db.get_groups(), [])
 
+    def test_panel_users_and_meta(self) -> None:
+        self.db.add_panel_user(1001)
+        self.db.add_panel_user(1001)
+        self.db.add_panel_user(1002)
+        self.assertEqual(self.db.get_panel_users(), {1001, 1002})
+
+        self.assertEqual(self.db.get_meta("last_commit_sha"), "")
+        self.db.set_meta("last_commit_sha", "abc1234")
+        self.assertEqual(self.db.get_meta("last_commit_sha"), "abc1234")
+
 
 if __name__ == "__main__":
     unittest.main()

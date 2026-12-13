@@ -512,6 +512,7 @@ def create_panel_router(
             if target_chat_id and await _can_manage(
                 bot, config, admin_cache, target_chat_id, user.id
             ):
+                db.add_panel_user(user.id)
                 text, kb = _build_main_view(db, target_chat_id)
                 await message.answer(text, reply_markup=kb, parse_mode="HTML")
                 return
@@ -520,6 +521,8 @@ def create_panel_router(
                 return
 
         groups = await _managed_groups_for_user(bot, config, db, admin_cache, user.id)
+        if user.id in config.super_admins or groups:
+            db.add_panel_user(user.id)
         if len(groups) == 1:
             text, kb = _build_main_view(db, groups[0][0])
             await message.answer(text, reply_markup=kb, parse_mode="HTML")
@@ -556,6 +559,8 @@ def create_panel_router(
         if not await _can_manage(bot, config, admin_cache, chat_id, user.id):
             await callback.answer("❌ 你不是该群管理员", show_alert=True)
             return
+
+        db.add_panel_user(user.id)
 
         if action == "cancel":
             pending_inputs.pop(user.id, None)

@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
+import subprocess
 import sys
+from datetime import datetime
+from pathlib import Path
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramAPIError
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from admin_cache import AdminCache
 from commands import create_commands_router
@@ -26,6 +32,78 @@ def _setup_logging(level_name: str) -> None:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         stream=sys.stdout,
     )
+
+
+def _get_git_revision() -> tuple[str, str]:
+    """Return (short_sha, commit_subject) of the current repository, or ('', '')."""
+    repo_dir = Path(__file__).resolve().parent
+    try:
+        sha = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=repo_dir,
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        ).strip()
+        subject = subprocess.check_output(
+            ["git", "log", "-1", "--pretty=%s"],
+            cwd=repo_dir,
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        ).strip()
+        return sha, subject
+    except Exception:
+        return "", ""
+
+
+async def _notify_admins_on_startup(
+    bot: Bot,
+    config_super_admins: frozenset[int],
+    db: Database,
+    logger: logging.Logger,
+) -> None:
+    """Send a restart/update notification to SUPER_ADMINS and known panel admins."""
+    recipients = set(config_super_admins) | db.get_panel_users()
+    if not recipients:
+        return
+
+    sha, subject = _get_git_revision()
+    prev_sha = db.get_meta("last_commit_sha")
+    if sha:
+        db.set_meta("last_commit_sha", sha)
+
+    is_code_update = bool(sha and prev_sha and sha != prev_sha)
+    header = "🚀 <b>代码已更新并重启上线</b>" if is_code_update else "🔄 <b>DaddyKillerBOT 已重启上线</b>"
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    group_count = len(db.get_groups())
+
+    lines = [header, ""]
+    if sha:
+        ver_str = f"<code>{html.escape(prev_sha)}</code> → <code>{html.escape(sha)}</code>" if is_code_update else f"<code>{html.escape(sha)}</code>"
+        lines.append(f"• 版本：{ver_str}")
+    if subject:
+        lines.append(f"• 提交：{html.escape(subject)}")
+    lines.append(f"• 时间：<code>{now_str}</code>")
+    lines.append(f"• 已托管群组：{group_count} 个")
+
+    text = "\n".join(lines)
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="⚙️ 打开控制面板", callback_data="dk:groups")]
+        ]
+    )
+
+    for uid in recipients:
+        try:
+            await bot.send_message(
+                chat_id=uid,
+                text=text,
+                reply_markup=kb,
+                parse_mode="HTML",
+            )
+        except TelegramAPIError as exc:
+            logger.debug("Failed to send startup notice to %s: %s", uid, exc)
 
 
 async def main() -> None:
@@ -56,6 +134,10 @@ async def main() -> None:
         config.admin_cache_ttl,
     )
 
+    startup_task = asyncio.create_task(
+        _notify_admins_on_startup(bot, config.super_admins, db, logger)
+    )
+
     try:
         await dp.start_polling(
             bot,
@@ -63,6 +145,8 @@ async def main() -> None:
             drop_pending_updates=True,
         )
     finally:
+        if not startup_task.done():
+            startup_task.cancel()
         db.close()
         await bot.session.close()
         logger.info("DaddyKillerBOT stopped.")
