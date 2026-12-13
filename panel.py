@@ -504,13 +504,9 @@ def _build_words_view(
         ],
         [
             InlineKeyboardButton(
-                text=f"⏳ 延迟删帖 ({s['delete_delay']}s)",
-                callback_data=f"dk:num:{chat_id}:delete_delay",
-            ),
-            InlineKeyboardButton(
                 text="🔙 返回主面板",
                 callback_data=f"dk:main:{chat_id}",
-            ),
+            )
         ],
     ]
     scope_note = "（全局词库对所有群生效）" if chat_id == 0 else "（全局词库在 🌐 全局设置 中管理）"
