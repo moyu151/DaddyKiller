@@ -53,6 +53,7 @@ _NUM_META: dict[str, tuple[str, tuple[int, ...], str]] = {
     "mute_after_deletes": ("被删除几次禁言", (0, 2, 3, 5, 10), "次（0=立即禁言）"),
     "mute_minutes": ("禁言时长", (60, 360, 720, 1440, 4320), "分钟（1440=1天）"),
     "perm_mute_after_mutes": ("被禁言几次永久禁言", (0, 2, 3, 5, 10), "次（0=不永久禁言）"),
+    "delete_delay": ("延迟删除消息", (0, 2, 3, 5, 10), "秒（0=立即删除）"),
 }
 
 _ACTION_LABELS: dict[str, str] = {
@@ -377,7 +378,8 @@ def _build_limits_view(db: Database, chat_id: int) -> tuple[str, InlineKeyboardM
         f"• 最大字数：<code>{s['max_length']}</code>（0=不限）\n"
         f"• 最大行数：<code>{s['max_lines']}</code>（0=不限）\n"
         f"• 防刷屏：<code>{s['flood_count']}</code> 条 / <code>{s['flood_window']}</code> 秒\n"
-        f"• 反复读：连续 <code>{s['repeat_limit']}</code> 条相同（0=关闭）"
+        f"• 反复读：连续 <code>{s['repeat_limit']}</code> 条相同（0=关闭）\n"
+        f"• 延迟删帖：<code>{s['delete_delay']}</code> 秒（0=立即删除）"
     )
 
     rows: list[list[InlineKeyboardButton]] = [
@@ -429,9 +431,13 @@ def _build_limits_view(db: Database, chat_id: int) -> tuple[str, InlineKeyboardM
         ],
         [
             InlineKeyboardButton(
+                text=f"⏳ 延迟删帖 ({s['delete_delay']}s)",
+                callback_data=f"dk:num:{chat_id}:delete_delay",
+            ),
+            InlineKeyboardButton(
                 text="🔙 返回主面板",
                 callback_data=f"dk:main:{chat_id}",
-            )
+            ),
         ],
     ]
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
@@ -498,9 +504,13 @@ def _build_words_view(
         ],
         [
             InlineKeyboardButton(
+                text=f"⏳ 延迟删帖 ({s['delete_delay']}s)",
+                callback_data=f"dk:num:{chat_id}:delete_delay",
+            ),
+            InlineKeyboardButton(
                 text="🔙 返回主面板",
                 callback_data=f"dk:main:{chat_id}",
-            )
+            ),
         ],
     ]
     scope_note = "（全局词库对所有群生效）" if chat_id == 0 else "（全局词库在 🌐 全局设置 中管理）"

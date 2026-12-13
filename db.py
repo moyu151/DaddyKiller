@@ -35,6 +35,7 @@ DEFAULT_SETTINGS: dict[str, int | str] = {
     "mute_minutes": 1440,
     "mute_after_deletes": 3,
     "perm_mute_after_mutes": 3,
+    "delete_delay": 0,
     "notify_delete": 1,
 }
 
@@ -65,6 +66,7 @@ NON_NEG_INT_KEYS: frozenset[str] = frozenset(
         "repeat_limit",
         "mute_after_deletes",
         "perm_mute_after_mutes",
+        "delete_delay",
     }
 )
 

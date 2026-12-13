@@ -225,18 +225,22 @@ def create_moderation_router(
         if not result.blocked:
             return
 
-        # Step 1: Delete offending message first; abort punishment if deletion fails
-        try:
-            await message.delete()
-        except TelegramAPIError as exc:
-            logger.warning(
-                "Failed to delete message %s in chat %s (rule=%s): %s",
-                message.message_id,
-                chat_id,
-                result.rule,
-                exc,
-            )
-            return
+        # Step 1: Delete offending message (immediately or after delete_delay seconds)
+        delete_delay = int(settings.get("delete_delay", 0))
+        if delete_delay > 0:
+            _schedule_notice_delete(message, delete_delay)
+        else:
+            try:
+                await message.delete()
+            except TelegramAPIError as exc:
+                logger.warning(
+                    "Failed to delete message %s in chat %s (rule=%s): %s",
+                    message.message_id,
+                    chat_id,
+                    result.rule,
+                    exc,
+                )
+                return
 
         action_label = "已删除消息"
 
