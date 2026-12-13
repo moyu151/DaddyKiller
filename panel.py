@@ -79,13 +79,10 @@ BOTTOM_KEYBOARD = ReplyKeyboardMarkup(
 _PRIVATE_HELP_TEXT = (
     "<b>📖 DaddyKillerBOT 使用说明</b>\n\n"
     "• <b>私聊机器人</b>：通过下方快捷按钮或内联面板完成所有配置（开关、阈值、惩罚、词库、正则、白名单、管理员、离线测试）。\n"
-    "• <b>群内快捷命令</b>（仅管理员可用）：\n"
-    "  <code>/panel</code> — 一键跳转私聊设置面板\n"
+    "• <b>群内快捷命令</b>（仅管理员名单用户可用）：\n"
     "  <code>/status</code> — 查看群状态与拦截统计\n"
     "  <code>/wl</code> / <code>/unwl</code> — 回复消息或传 <code>@username</code> 快捷白名单\n"
-    "  <code>/addadmin</code> / <code>/deladmin</code> — 快捷授权/移除群管理员\n"
-    "  <code>/del</code> · <code>/mute [分]</code> · <code>/pmute</code> · <code>/unmute</code> — 回复消息快捷处置\n"
-    "  <code>/test &lt;文本&gt;</code> — 群内快速离线检测"
+    "  <code>/addadmin</code> / <code>/deladmin</code> — 快捷授权/移除群管理员"
 )
 
 

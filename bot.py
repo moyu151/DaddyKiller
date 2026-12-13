@@ -78,15 +78,11 @@ async def _register_bot_commands(bot: Bot, logger: logging.Logger) -> None:
         )
         await bot.set_my_commands(
             commands=[
-                BotCommand(command="panel", description="前往私聊设置面板"),
                 BotCommand(command="status", description="查看群状态与拦截统计"),
                 BotCommand(command="wl", description="快捷加入白名单（支持回复）"),
                 BotCommand(command="unwl", description="移出白名单"),
-                BotCommand(command="del", description="回复消息快捷删除"),
-                BotCommand(command="mute", description="回复消息删帖并禁言"),
-                BotCommand(command="pmute", description="回复消息删帖并永久禁言"),
-                BotCommand(command="unmute", description="回复消息解除禁言"),
-                BotCommand(command="test", description="离线测试拦截规则"),
+                BotCommand(command="addadmin", description="授权本群机器人管理员"),
+                BotCommand(command="deladmin", description="移除本群机器人管理员"),
             ],
             scope=BotCommandScopeAllChatAdministrators(),
         )
