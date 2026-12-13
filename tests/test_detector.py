@@ -38,22 +38,33 @@ class TestDetector(unittest.TestCase):
         self.assertTrue(res.blocked)
         self.assertEqual(res.rule, "block_via_bot")
 
-    # Layer 5: Media restriction (photo / video / document)
+    # Layer 5: Media restriction (photo / video / document / sticker / voice)
     def test_layer5_media(self) -> None:
-        res_photo = self.detector.check(
-            self._msg("", has_media=True, media_type="图片", media_category="photo"),
-            self.settings,
+        # By default: photo, video, sticker, voice are OFF (0); document is ON (1)
+        self.assertFalse(
+            self.detector.check(
+                self._msg("", has_media=True, media_type="图片", media_category="photo"),
+                self.settings,
+            ).blocked
         )
-        self.assertTrue(res_photo.blocked)
-        self.assertEqual(res_photo.rule, "block_photo")
-
-        res_video = self.detector.check(
-            self._msg("", has_media=True, media_type="视频", media_category="video"),
-            self.settings,
+        self.assertFalse(
+            self.detector.check(
+                self._msg("", has_media=True, media_type="视频", media_category="video"),
+                self.settings,
+            ).blocked
         )
-        self.assertTrue(res_video.blocked)
-        self.assertEqual(res_video.rule, "block_video")
-
+        self.assertFalse(
+            self.detector.check(
+                self._msg("", has_media=True, media_type="贴纸", media_category="sticker"),
+                self.settings,
+            ).blocked
+        )
+        self.assertFalse(
+            self.detector.check(
+                self._msg("", has_media=True, media_type="语音", media_category="voice"),
+                self.settings,
+            ).blocked
+        )
         res_doc = self.detector.check(
             self._msg("", has_media=True, media_type="文档", media_category="document"),
             self.settings,
@@ -61,40 +72,41 @@ class TestDetector(unittest.TestCase):
         self.assertTrue(res_doc.blocked)
         self.assertEqual(res_doc.rule, "block_document")
 
+        # When explicitly enabled, each category blocks independently
+        s_all = dict(
+            self.settings,
+            block_photo=1,
+            block_video=1,
+            block_sticker=1,
+            block_voice=1,
+        )
+        res_photo = self.detector.check(
+            self._msg("", has_media=True, media_type="图片", media_category="photo"),
+            s_all,
+        )
+        self.assertTrue(res_photo.blocked)
+        self.assertEqual(res_photo.rule, "block_photo")
+
+        res_video = self.detector.check(
+            self._msg("", has_media=True, media_type="视频", media_category="video"),
+            s_all,
+        )
+        self.assertTrue(res_video.blocked)
+        self.assertEqual(res_video.rule, "block_video")
+
         res_sticker = self.detector.check(
             self._msg("", has_media=True, media_type="贴纸", media_category="sticker"),
-            self.settings,
+            s_all,
         )
         self.assertTrue(res_sticker.blocked)
         self.assertEqual(res_sticker.rule, "block_sticker")
 
         res_voice = self.detector.check(
             self._msg("", has_media=True, media_type="语音", media_category="voice"),
-            self.settings,
+            s_all,
         )
         self.assertTrue(res_voice.blocked)
         self.assertEqual(res_voice.rule, "block_voice")
-
-        # Disabling block_photo & block_sticker allows those while blocking others
-        s_partial = dict(self.settings, block_photo=0, block_sticker=0)
-        self.assertFalse(
-            self.detector.check(
-                self._msg("", has_media=True, media_type="图片", media_category="photo"),
-                s_partial,
-            ).blocked
-        )
-        self.assertFalse(
-            self.detector.check(
-                self._msg("", has_media=True, media_type="贴纸", media_category="sticker"),
-                s_partial,
-            ).blocked
-        )
-        self.assertTrue(
-            self.detector.check(
-                self._msg("", has_media=True, media_type="语音", media_category="voice"),
-                s_partial,
-            ).blocked
-        )
 
     # Layer 6: Sliding window flood & dry_run isolation
     def test_layer6_flood_and_dry_run(self) -> None:
