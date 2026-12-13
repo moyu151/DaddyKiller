@@ -68,6 +68,36 @@ class TestDetector(unittest.TestCase):
         res_later = self.detector.check(self._msg("电影", timestamp=215.0), s)
         self.assertFalse(res_later.blocked)
 
+    def test_layer6b_repeat_limit_and_reset(self) -> None:
+        s = dict(self.settings, flood_count=0, repeat_limit=4)
+        # First 3 identical messages allowed (even spaced apart)
+        for i in range(3):
+            res = self.detector.check(
+                self._msg("在吗", user_id=30001, timestamp=100.0 + i * 60), s
+            )
+            self.assertFalse(res.blocked)
+
+        # dry_run must not trigger or mutate repeat counter
+        self.assertFalse(
+            self.detector.check(self._msg("在吗", user_id=30001), s, dry_run=True).blocked
+        )
+
+        # 4th consecutive identical message is blocked (and obeys punishment rules)
+        res4 = self.detector.check(
+            self._msg("在吗！", user_id=30001, timestamp=300.0), s
+        )
+        self.assertTrue(res4.blocked)
+        self.assertEqual(res4.rule, "repeat")
+        self.assertFalse(res4.delete_only)
+
+        # Different message resets counter
+        self.assertFalse(
+            self.detector.check(self._msg("换个词", user_id=30001, timestamp=360.0), s).blocked
+        )
+        self.assertFalse(
+            self.detector.check(self._msg("在吗", user_id=30001, timestamp=420.0), s).blocked
+        )
+
     # Layer 7: External links, text_link, spaced t.me
     def test_layer7_text_link_entity(self) -> None:
         msg = self._msg(

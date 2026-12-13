@@ -45,6 +45,7 @@ _NUM_META: dict[str, tuple[str, tuple[int, ...], str]] = {
     "max_lines": ("最大行数", (0, 2, 3, 5, 8), "行（0=不限）"),
     "flood_count": ("刷屏条数阈值", (0, 3, 5, 8, 10), "条（0=关闭）"),
     "flood_window": ("刷屏统计窗口", (5, 10, 15, 30, 60), "秒"),
+    "repeat_limit": ("反复读 (连续相同)", (0, 2, 3, 4, 5), "条（0=关闭）"),
     "mute_minutes": ("禁言时长", (10, 30, 60, 360, 1440), "分钟"),
     "warn_before_ban": ("累计违规封禁", (0, 2, 3, 5, 10), "次（0=不升级）"),
 }
@@ -207,7 +208,7 @@ def _build_main_view(db: Database, chat_id: int) -> tuple[str, InlineKeyboardMar
         f"群组 ID：<code>{chat_id}</code>\n\n"
         f"• 状态：{enabled_str}\n"
         f"• 处置方式：<b>{action_str}</b>（禁言 {s['mute_minutes']} 分钟 / {s['warn_before_ban']} 次封禁）\n"
-        f"• 长度/刷屏：≤{s['max_length']} 字 · ≤{s['max_lines']} 行 · {s['flood_count']}条/{s['flood_window']}秒\n"
+        f"• 长度/刷屏：≤{s['max_length']} 字 · ≤{s['max_lines']} 行 · {s['flood_count']}条/{s['flood_window']}秒 · 复读 {s['repeat_limit']}条\n"
         f"• 词库/正则/白名单：{kw_count} 词 · {re_count} 正则 · {wl_count} 白名单\n"
         f"• 累计拦截：删帖 {stats.deleted_count} | 禁言 {stats.muted_count} | 封禁 {stats.banned_count}"
     )
@@ -304,6 +305,7 @@ def _build_limits_view(db: Database, chat_id: int) -> tuple[str, InlineKeyboardM
         f"• 最大字数：<code>{s['max_length']}</code>（0=不限）\n"
         f"• 最大行数：<code>{s['max_lines']}</code>（0=不限）\n"
         f"• 防刷屏：<code>{s['flood_count']}</code> 条 / <code>{s['flood_window']}</code> 秒\n"
+        f"• 反复读：连续 <code>{s['repeat_limit']}</code> 条相同（0=关闭）\n"
         f"• 禁言时长：<code>{s['mute_minutes']}</code> 分钟\n"
         f"• 累计升级封禁：<code>{s['warn_before_ban']}</code> 次（0=不升级）"
     )
@@ -345,7 +347,16 @@ def _build_limits_view(db: Database, chat_id: int) -> tuple[str, InlineKeyboardM
                 callback_data=f"dk:num:{chat_id}:warn_before_ban",
             ),
         ],
-        [InlineKeyboardButton(text="🔙 返回主面板", callback_data=f"dk:main:{chat_id}")],
+        [
+            InlineKeyboardButton(
+                text=f"🔁 反复读 ({s['repeat_limit']}条)",
+                callback_data=f"dk:num:{chat_id}:repeat_limit",
+            ),
+            InlineKeyboardButton(
+                text="🔙 返回主面板",
+                callback_data=f"dk:main:{chat_id}",
+            ),
+        ],
     ]
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 

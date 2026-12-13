@@ -23,6 +23,7 @@ DEFAULT_SETTINGS: dict[str, int | str] = {
     "max_lines": 3,
     "flood_count": 5,
     "flood_window": 10,
+    "repeat_limit": 4,
     "action": "delete_mute",
     "mute_minutes": 60,
     "warn_before_ban": 3,
@@ -58,6 +59,7 @@ NON_NEG_INT_KEYS: frozenset[str] = frozenset(
         "max_length",
         "max_lines",
         "flood_count",
+        "repeat_limit",
         "warn_before_ban",
     }
 )

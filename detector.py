@@ -116,11 +116,50 @@ class FloodTracker:
         self._buckets.pop((chat_id, user_id), None)
 
 
+class RepeatTracker:
+    """In-memory consecutive duplicate message tracker keyed by (chat_id, user_id)."""
+
+    def __init__(self, max_keys: int = 10_000) -> None:
+        self._state: dict[tuple[int, int], tuple[str, int]] = {}
+        self._max_keys = max_keys
+
+    def record_and_check(
+        self,
+        chat_id: int,
+        user_id: int,
+        signature: str,
+        limit: int,
+    ) -> bool:
+        """Return True if the user sent `limit` consecutive identical signatures."""
+        if not signature or limit < 2:
+            return False
+        key = (chat_id, user_id)
+        prev = self._state.get(key)
+        if prev is not None and prev[0] == signature:
+            count = prev[1] + 1
+        else:
+            if key not in self._state and len(self._state) >= self._max_keys:
+                excess = len(self._state) - (self._max_keys // 2)
+                for k in list(self._state.keys())[:excess]:
+                    del self._state[k]
+            count = 1
+        self._state[key] = (signature, count)
+        return count >= limit
+
+    def clear_user(self, chat_id: int, user_id: int) -> None:
+        self._state.pop((chat_id, user_id), None)
+
+
 class Detector:
     """12-layer short-circuiting rule & regex detection pipeline."""
 
-    def __init__(self, flood_tracker: FloodTracker | None = None) -> None:
+    def __init__(
+        self,
+        flood_tracker: FloodTracker | None = None,
+        repeat_tracker: RepeatTracker | None = None,
+    ) -> None:
         self.flood_tracker = flood_tracker or FloodTracker()
+        self.repeat_tracker = repeat_tracker or RepeatTracker()
 
     def check(
         self,
@@ -196,6 +235,19 @@ class Detector:
         raw_text = msg.text or ""
         normalized = normalize_text(raw_text)
         compacted = compact_text(raw_text)
+
+        # Layer 6b: Consecutive identical message protection (skipped on dry_run / /test)
+        repeat_limit = int(settings.get("repeat_limit", 4))
+        if not dry_run and repeat_limit >= 2 and raw_text:
+            sig = compacted or normalized
+            if self.repeat_tracker.record_and_check(
+                msg.chat_id, msg.user_id, sig, repeat_limit
+            ):
+                return DetectionResult(
+                    blocked=True,
+                    rule="repeat",
+                    reason=f"禁止连续复读相同内容（已达{repeat_limit}条）",
+                )
 
         # Layer 7: External links, hidden hyperlinks, and spaced t.me links
         block_links = int(settings.get("block_links", 1))
