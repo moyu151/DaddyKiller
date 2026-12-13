@@ -240,44 +240,85 @@ def create_moderation_router(
             db.record_stat(chat_id, deleted=1, banned=banned_inc)
             target_display = html.escape(message.sender_chat.title or str(message.sender_chat.id))
         else:
-            # Step 3: Regular user -> increment strikes & apply punishment
+            # Step 3: Regular user -> delete -> N deletes mute -> M mutes perm_mute (no ban)
             user = message.from_user
             user_id = user.id if user else 0
-            strikes = db.increment_strike(chat_id, user_id) if user_id else 0
-
             action = str(settings.get("action", "delete_mute"))
-            warn_before_ban = int(settings.get("warn_before_ban", 3))
-            mute_minutes = int(settings.get("mute_minutes", 60))
+            if action not in ("delete", "delete_mute", "delete_perm_mute"):
+                action = "delete_mute"
+
+            mute_after_deletes = int(settings.get("mute_after_deletes", 3))
+            mute_minutes = int(settings.get("mute_minutes", 1440))
+            perm_mute_after_mutes = int(settings.get("perm_mute_after_mutes", 3))
 
             muted_inc = 0
-            banned_inc = 0
+            perm_muted_inc = 0
 
-            if user_id and (
-                action == "delete_ban"
-                or (warn_before_ban > 0 and strikes >= warn_before_ban)
-            ):
-                try:
-                    await bot.ban_chat_member(chat_id, user_id)
-                    banned_inc = 1
-                    action_label = f"已封禁（累计违规 {strikes} 次）"
-                except TelegramAPIError as exc:
-                    logger.warning("Failed to ban user %s in chat %s: %s", user_id, chat_id, exc)
-            elif user_id and action == "delete_mute":
+            if user_id and action == "delete_perm_mute":
                 try:
                     await bot.restrict_chat_member(
                         chat_id=chat_id,
                         user_id=user_id,
                         permissions=ChatPermissions(can_send_messages=False),
-                        until_date=timedelta(minutes=mute_minutes),
                     )
-                    muted_inc = 1
-                    action_label = f"已禁言 {mute_minutes} 分钟（违规 {strikes} 次）"
+                    perm_muted_inc = 1
+                    action_label = "已永久禁言"
                 except TelegramAPIError as exc:
                     logger.warning(
-                        "Failed to mute user %s in chat %s: %s", user_id, chat_id, exc
+                        "Failed to permanently mute user %s in chat %s: %s",
+                        user_id,
+                        chat_id,
+                        exc,
                     )
+            elif user_id and action == "delete_mute":
+                del_strikes = db.increment_strike(chat_id, user_id)
+                should_mute = mute_after_deletes <= 0 or del_strikes >= mute_after_deletes
+                if not should_mute:
+                    action_label = f"已删除消息（累计 {del_strikes}/{mute_after_deletes} 次）"
+                else:
+                    if mute_after_deletes > 0:
+                        db.reset_strikes(chat_id, user_id)
+                    mute_strikes = db.increment_mute_strike(chat_id, user_id)
+                    if perm_mute_after_mutes > 0 and mute_strikes >= perm_mute_after_mutes:
+                        try:
+                            await bot.restrict_chat_member(
+                                chat_id=chat_id,
+                                user_id=user_id,
+                                permissions=ChatPermissions(can_send_messages=False),
+                            )
+                            perm_muted_inc = 1
+                            action_label = f"已永久禁言（累计被禁言 {mute_strikes} 次）"
+                        except TelegramAPIError as exc:
+                            logger.warning(
+                                "Failed to permanently mute user %s in chat %s: %s",
+                                user_id,
+                                chat_id,
+                                exc,
+                            )
+                    else:
+                        try:
+                            await bot.restrict_chat_member(
+                                chat_id=chat_id,
+                                user_id=user_id,
+                                permissions=ChatPermissions(can_send_messages=False),
+                                until_date=timedelta(minutes=mute_minutes),
+                            )
+                            muted_inc = 1
+                            dur_str = (
+                                f"{mute_minutes // 1440} 天"
+                                if mute_minutes >= 1440 and mute_minutes % 1440 == 0
+                                else f"{mute_minutes} 分钟"
+                            )
+                            action_label = f"已禁言 {dur_str}（累计禁言 {mute_strikes} 次）"
+                        except TelegramAPIError as exc:
+                            logger.warning(
+                                "Failed to mute user %s in chat %s: %s",
+                                user_id,
+                                chat_id,
+                                exc,
+                            )
 
-            db.record_stat(chat_id, deleted=1, muted=muted_inc, banned=banned_inc)
+            db.record_stat(chat_id, deleted=1, muted=muted_inc, banned=perm_muted_inc)
             target_display = html.escape(user.full_name) if user else "未知用户"
 
         logger.info(

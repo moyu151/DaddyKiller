@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 
-VALID_ACTIONS: frozenset[str] = frozenset({"delete", "delete_mute", "delete_ban"})
+VALID_ACTIONS: frozenset[str] = frozenset({"delete", "delete_mute", "delete_perm_mute"})
 
 DEFAULT_SETTINGS: dict[str, int | str] = {
     "enabled": 1,
@@ -29,8 +29,9 @@ DEFAULT_SETTINGS: dict[str, int | str] = {
     "flood_window": 10,
     "repeat_limit": 4,
     "action": "delete_mute",
-    "mute_minutes": 60,
-    "warn_before_ban": 3,
+    "mute_minutes": 1440,
+    "mute_after_deletes": 3,
+    "perm_mute_after_mutes": 3,
     "notify_delete": 1,
     "builtin_contact": 1,
     "builtin_phone": 1,
@@ -68,7 +69,8 @@ NON_NEG_INT_KEYS: frozenset[str] = frozenset(
         "max_lines",
         "flood_count",
         "repeat_limit",
-        "warn_before_ban",
+        "mute_after_deletes",
+        "perm_mute_after_mutes",
     }
 )
 
@@ -184,6 +186,13 @@ class Database:
             );
 
             CREATE TABLE IF NOT EXISTS strikes (
+                chat_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                count   INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (chat_id, user_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS mute_strikes (
                 chat_id INTEGER NOT NULL,
                 user_id INTEGER NOT NULL,
                 count   INTEGER NOT NULL DEFAULT 0,
@@ -342,6 +351,10 @@ class Database:
             "DELETE FROM strikes WHERE chat_id = ? AND user_id = ?",
             (chat_id, user_id),
         )
+        self._conn.execute(
+            "DELETE FROM mute_strikes WHERE chat_id = ? AND user_id = ?",
+            (chat_id, user_id),
+        )
         self._conn.commit()
         return cur.rowcount > 0
 
@@ -427,6 +440,36 @@ class Database:
     def reset_strikes(self, chat_id: int, user_id: int) -> None:
         self._conn.execute(
             "DELETE FROM strikes WHERE chat_id = ? AND user_id = ?",
+            (chat_id, user_id),
+        )
+        self._conn.commit()
+
+    def increment_mute_strike(self, chat_id: int, user_id: int) -> int:
+        self._conn.execute(
+            """
+            INSERT INTO mute_strikes (chat_id, user_id, count)
+            VALUES (?, ?, 1)
+            ON CONFLICT(chat_id, user_id) DO UPDATE SET count = count + 1
+            """,
+            (chat_id, user_id),
+        )
+        row = self._conn.execute(
+            "SELECT count FROM mute_strikes WHERE chat_id = ? AND user_id = ?",
+            (chat_id, user_id),
+        ).fetchone()
+        self._conn.commit()
+        return int(row["count"]) if row else 1
+
+    def get_mute_strikes(self, chat_id: int, user_id: int) -> int:
+        row = self._conn.execute(
+            "SELECT count FROM mute_strikes WHERE chat_id = ? AND user_id = ?",
+            (chat_id, user_id),
+        ).fetchone()
+        return int(row["count"]) if row else 0
+
+    def reset_mute_strikes(self, chat_id: int, user_id: int) -> None:
+        self._conn.execute(
+            "DELETE FROM mute_strikes WHERE chat_id = ? AND user_id = ?",
             (chat_id, user_id),
         )
         self._conn.commit()

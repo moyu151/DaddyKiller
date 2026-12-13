@@ -26,10 +26,10 @@ class TestDatabase(unittest.TestCase):
         self.assertEqual(self.db.get_settings(chat_id), DEFAULT_SETTINGS)
 
         self.db.set_setting(chat_id, "max_length", 120)
-        self.db.set_setting(chat_id, "action", "delete_ban")
+        self.db.set_setting(chat_id, "action", "delete_perm_mute")
         s = self.db.get_settings(chat_id)
         self.assertEqual(s["max_length"], 120)
-        self.assertEqual(s["action"], "delete_ban")
+        self.assertEqual(s["action"], "delete_perm_mute")
 
     def test_validate_setting(self) -> None:
         ok, val, _ = validate_setting("enabled", "off")
@@ -68,9 +68,11 @@ class TestDatabase(unittest.TestCase):
         self.assertEqual(self.db.increment_strike(chat_id, user_id), 1)
         self.assertEqual(self.db.increment_strike(chat_id, user_id), 2)
 
-        # Whitelisting user_id must clear strikes
+        # Whitelisting user_id must clear strikes & mute_strikes
+        self.assertEqual(self.db.increment_mute_strike(chat_id, user_id), 1)
         self.assertTrue(self.db.add_whitelist_user(chat_id, user_id))
         self.assertEqual(self.db.get_strikes(chat_id, user_id), 0)
+        self.assertEqual(self.db.get_mute_strikes(chat_id, user_id), 0)
         self.assertIn(user_id, self.db.get_whitelist_users(chat_id))
 
         # Username stored lowercase without '@'

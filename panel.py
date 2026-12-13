@@ -50,17 +50,18 @@ _NUM_META: dict[str, tuple[str, tuple[int, ...], str]] = {
     "flood_count": ("刷屏条数阈值", (0, 3, 5, 8, 10), "条（0=关闭）"),
     "flood_window": ("刷屏统计窗口", (5, 10, 15, 30, 60), "秒"),
     "repeat_limit": ("反复读 (连续相同)", (0, 2, 3, 4, 5), "条（0=关闭）"),
-    "mute_minutes": ("禁言时长", (10, 30, 60, 360, 1440), "分钟"),
-    "warn_before_ban": ("累计违规封禁", (0, 2, 3, 5, 10), "次（0=不升级）"),
+    "mute_after_deletes": ("被删除几次禁言", (0, 2, 3, 5, 10), "次（0=立即禁言）"),
+    "mute_minutes": ("禁言时长", (60, 360, 720, 1440, 4320), "分钟（1440=1天）"),
+    "perm_mute_after_mutes": ("被禁言几次永久禁言", (0, 2, 3, 5, 10), "次（0=不永久禁言）"),
 }
 
 _ACTION_LABELS: dict[str, str] = {
-    "delete": "仅删帖",
-    "delete_mute": "删帖 + 禁言",
-    "delete_ban": "删帖 + 封禁",
+    "delete": "仅删除",
+    "delete_mute": "阶梯禁言",
+    "delete_perm_mute": "直接永久禁言",
 }
 
-_ACTION_ORDER: tuple[str, ...] = ("delete", "delete_mute", "delete_ban")
+_ACTION_ORDER: tuple[str, ...] = ("delete", "delete_mute", "delete_perm_mute")
 
 _BTN_PANEL = "🛡 控制面板"
 _BTN_GROUPS = "💬 切换群组"
@@ -213,7 +214,7 @@ def _build_global_view(
         "<b>🌐 全局控制面板</b>\n\n"
         f"• 全局规则总闸：{state_str}\n"
         f"  <i>（仅控制全局配置/词库/正则/白名单是否对所有群生效，不影响单群自身开关）</i>\n"
-        f"• 全局默认处置：<b>{act_str}</b>（禁言 {s['mute_minutes']} 分 / 复读 {s['repeat_limit']} 条）\n"
+        f"• 全局默认处置：<b>{act_str}</b>（删 {s['mute_after_deletes']} 次禁言 {s['mute_minutes']} 分 / 禁 {s['perm_mute_after_mutes']} 次永久）\n"
         f"• 全局规则：违禁词 {kw_count} · 正则 {re_count} · 白名单 {wl_count} · 管理员 {admin_count}\n"
         f"• 当前托管群组：{group_count} 个"
     )
@@ -273,7 +274,7 @@ def _build_main_view(db: Database, chat_id: int) -> tuple[str, InlineKeyboardMar
         f"<b>🛡 {title}</b>\n"
         f"群组 ID：<code>{chat_id}</code>\n\n"
         f"• 状态：{enabled_str}\n"
-        f"• 处置方式：<b>{action_str}</b>（禁言 {s['mute_minutes']} 分钟 / {s['warn_before_ban']} 次封禁）\n"
+        f"• 处置方式：<b>{action_str}</b>（删 {s['mute_after_deletes']} 次禁言 {s['mute_minutes']} 分 / 禁 {s['perm_mute_after_mutes']} 次永久）\n"
         f"• 长度/刷屏：≤{s['max_length']} 字 · ≤{s['max_lines']} 行 · {s['flood_count']}条/{s['flood_window']}秒 · 复读 {s['repeat_limit']}条\n"
         f"• 词库/正则/白名单：{kw_count} 词 · {re_count} 正则 · {wl_count} 白名单\n"
         f"• 累计拦截：删帖 {stats.deleted_count} | 禁言 {stats.muted_count} | 封禁 {stats.banned_count}"
@@ -368,12 +369,12 @@ def _build_limits_view(db: Database, chat_id: int) -> tuple[str, InlineKeyboardM
     text = (
         f"<b>⚙️ 阈值与惩罚设置 — {title}</b>\n\n"
         f"• 当前处置方式：<b>{act_label}</b>\n"
+        f"• 阶梯规则：被删除 <code>{s['mute_after_deletes']}</code> 次禁言 <code>{s['mute_minutes']}</code> 分钟；"
+        f"被禁言 <code>{s['perm_mute_after_mutes']}</code> 次永久禁言\n"
         f"• 最大字数：<code>{s['max_length']}</code>（0=不限）\n"
         f"• 最大行数：<code>{s['max_lines']}</code>（0=不限）\n"
         f"• 防刷屏：<code>{s['flood_count']}</code> 条 / <code>{s['flood_window']}</code> 秒\n"
-        f"• 反复读：连续 <code>{s['repeat_limit']}</code> 条相同（0=关闭）\n"
-        f"• 禁言时长：<code>{s['mute_minutes']}</code> 分钟\n"
-        f"• 累计升级封禁：<code>{s['warn_before_ban']}</code> 次（0=不升级）"
+        f"• 反复读：连续 <code>{s['repeat_limit']}</code> 条相同（0=关闭）"
     )
 
     rows: list[list[InlineKeyboardButton]] = [
@@ -405,23 +406,29 @@ def _build_limits_view(db: Database, chat_id: int) -> tuple[str, InlineKeyboardM
         ],
         [
             InlineKeyboardButton(
-                text=f"🔇 禁言时长 ({s['mute_minutes']}m)",
-                callback_data=f"dk:num:{chat_id}:mute_minutes",
+                text=f"🗑 删几次禁言 ({s['mute_after_deletes']}次)",
+                callback_data=f"dk:num:{chat_id}:mute_after_deletes",
             ),
             InlineKeyboardButton(
-                text=f"⚠️ 升级封禁 ({s['warn_before_ban']}次)",
-                callback_data=f"dk:num:{chat_id}:warn_before_ban",
+                text=f"🔇 禁言时长 ({s['mute_minutes']}m)",
+                callback_data=f"dk:num:{chat_id}:mute_minutes",
             ),
         ],
         [
             InlineKeyboardButton(
+                text=f"🔒 禁几次永久 ({s['perm_mute_after_mutes']}次)",
+                callback_data=f"dk:num:{chat_id}:perm_mute_after_mutes",
+            ),
+            InlineKeyboardButton(
                 text=f"🔁 反复读 ({s['repeat_limit']}条)",
                 callback_data=f"dk:num:{chat_id}:repeat_limit",
             ),
+        ],
+        [
             InlineKeyboardButton(
                 text="🔙 返回主面板",
                 callback_data=f"dk:main:{chat_id}",
-            ),
+            )
         ],
     ]
     return text, InlineKeyboardMarkup(inline_keyboard=rows)

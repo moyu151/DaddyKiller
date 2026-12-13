@@ -163,8 +163,8 @@ def create_commands_router(
         kb = await _panel_button_markup(bot, chat_id)
         await message.reply(
             f"<b>📊 群状态</b>：{state} | 处置：<code>{html.escape(str(s['action']))}</code>\n"
-            f"• 白名单：{wl_count} | 违禁词：{len(db.get_keywords(chat_id))} | 正则：{len(db.get_regexes(chat_id))}\n"
-            f"• 累计拦截：删帖 {stats.deleted_count} / 禁言 {stats.muted_count} / 封禁 {stats.banned_count}",
+            f"• 白名单：{wl_count} | 违禁词：{len(db.get_effective_keywords(chat_id))} | 正则：{len(db.get_effective_regexes(chat_id))}\n"
+            f"• 累计拦截：删帖 {stats.deleted_count} / 禁言 {stats.muted_count} / 永久禁言 {stats.banned_count}",
             reply_markup=kb,
             parse_mode="HTML",
         )
