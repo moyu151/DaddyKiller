@@ -24,6 +24,7 @@ DEFAULT_SETTINGS: dict[str, int | str] = {
     "block_document": 1,
     "block_sticker": 0,
     "block_voice": 0,
+    "block_contact": 1,
     "check_profile": 1,
     "max_length": 60,
     "max_lines": 3,
@@ -50,6 +51,7 @@ BOOL_KEYS: frozenset[str] = frozenset(
         "block_document",
         "block_sticker",
         "block_voice",
+        "block_contact",
         "check_profile",
         "notify_delete",
     }

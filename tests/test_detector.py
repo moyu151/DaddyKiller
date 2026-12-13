@@ -83,6 +83,31 @@ class TestDetector(unittest.TestCase):
         self.assertTrue(res_doc.blocked)
         self.assertEqual(res_doc.rule, "block_document")
 
+        res_contact = self.detector.check(
+            self._msg(
+                "出售精仿假钞一手厂家（点头像联系） +1 573 496 6267",
+                has_media=True,
+                media_type="名片",
+                media_category="contact",
+            ),
+            self.settings,
+        )
+        self.assertTrue(res_contact.blocked)
+        self.assertEqual(res_contact.rule, "block_contact")
+
+        # Even if block_contact=0, contact text containing a keyword is still caught
+        res_contact_kw = self._check_with_defaults(
+            self._msg(
+                "出售精仿假钞一手厂家（点头像联系） +1 573 496 6267",
+                has_media=True,
+                media_type="名片",
+                media_category="contact",
+            ),
+            dict(self.settings, block_contact=0),
+        )
+        self.assertTrue(res_contact_kw.blocked)
+        self.assertEqual(res_contact_kw.rule, "keyword")
+
         # When explicitly enabled, each category blocks independently
         s_all = dict(
             self.settings,
