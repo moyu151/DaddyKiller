@@ -161,6 +161,7 @@ class Detector:
         settings: Mapping[str, Any],
         *,
         custom_keywords: Sequence[str] = (),
+        delete_keywords: Sequence[str] = (),
         custom_regexes: Sequence[str] = (),
         whitelist_usernames: set[str] | frozenset[str] = frozenset(),
         dry_run: bool = False,
@@ -352,6 +353,30 @@ class Detector:
                             rule="keyword",
                             reason="命中违禁词",
                             detail=raw_kw,
+                        )
+
+        # Layer 10b: Delete-only keywords (global + group) — delete only, no punishment
+        if delete_keywords and (compacted or normalized):
+            for raw_kw in delete_keywords:
+                ckw = compact_text(raw_kw)
+                if ckw:
+                    if ckw in compacted:
+                        return DetectionResult(
+                            blocked=True,
+                            rule="delete_keyword",
+                            reason="命中删除词",
+                            detail=raw_kw,
+                            delete_only=True,
+                        )
+                else:
+                    nkw = normalize_text(raw_kw)
+                    if nkw and nkw in normalized:
+                        return DetectionResult(
+                            blocked=True,
+                            rule="delete_keyword",
+                            reason="命中删除词",
+                            detail=raw_kw,
+                            delete_only=True,
                         )
 
         # Layer 11: External domain link (controlled by block_links) + global/group regex rules

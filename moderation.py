@@ -219,6 +219,7 @@ def create_moderation_router(
             msg_input,
             settings,
             custom_keywords=db.get_effective_keywords(chat_id),
+            delete_keywords=db.get_effective_delete_keywords(chat_id),
             custom_regexes=db.get_effective_regexes(chat_id),
             whitelist_usernames=wl_usernames,
         )

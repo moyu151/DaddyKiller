@@ -163,6 +163,12 @@ class Database:
                 PRIMARY KEY (chat_id, word)
             );
 
+            CREATE TABLE IF NOT EXISTS delete_keywords (
+                chat_id INTEGER NOT NULL,
+                word    TEXT NOT NULL,
+                PRIMARY KEY (chat_id, word)
+            );
+
             CREATE TABLE IF NOT EXISTS regex_rules (
                 chat_id INTEGER NOT NULL,
                 pattern TEXT NOT NULL,
@@ -322,6 +328,17 @@ class Database:
             "INSERT OR IGNORE INTO keywords (chat_id, word) VALUES (?, ?)",
             (chat_id, word),
         )
+        # If this word exists in delete_keywords, remove it there (keep forbidden keyword only)
+        if chat_id == 0:
+            self._conn.execute(
+                "DELETE FROM delete_keywords WHERE word = ?",
+                (word,),
+            )
+        else:
+            self._conn.execute(
+                "DELETE FROM delete_keywords WHERE chat_id = ? AND word = ?",
+                (chat_id, word),
+            )
         self._conn.commit()
         return cur.rowcount > 0
 
@@ -352,6 +369,58 @@ class Database:
         if chat_id == 0 or not self.is_global_enabled():
             return self.get_keywords(chat_id)
         return list(dict.fromkeys(self.get_keywords(0) + self.get_keywords(chat_id)))
+
+    # ── Delete-Only Keywords ────────────────────────────────────────────
+
+    def add_delete_keyword(self, chat_id: int, word: str) -> bool:
+        # Never add if already present in forbidden keywords (global or this chat)
+        conflict = self._conn.execute(
+            "SELECT 1 FROM keywords WHERE word = ? AND chat_id IN (0, ?) LIMIT 1",
+            (word, chat_id),
+        ).fetchone()
+        if conflict is not None:
+            return False
+        cur = self._conn.execute(
+            "INSERT OR IGNORE INTO delete_keywords (chat_id, word) VALUES (?, ?)",
+            (chat_id, word),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def delete_delete_keyword(self, chat_id: int, word: str) -> bool:
+        cur = self._conn.execute(
+            "DELETE FROM delete_keywords WHERE chat_id = ? AND word = ?",
+            (chat_id, word),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def clear_delete_keywords(self, chat_id: int) -> int:
+        cur = self._conn.execute(
+            "DELETE FROM delete_keywords WHERE chat_id = ?",
+            (chat_id,),
+        )
+        self._conn.commit()
+        return cur.rowcount
+
+    def get_delete_keywords(self, chat_id: int) -> list[str]:
+        rows = self._conn.execute(
+            "SELECT word FROM delete_keywords WHERE chat_id = ? ORDER BY word",
+            (chat_id,),
+        ).fetchall()
+        return [row["word"] for row in rows]
+
+    def get_effective_delete_keywords(self, chat_id: int) -> list[str]:
+        forbidden = set(self.get_effective_keywords(chat_id))
+        if chat_id == 0 or not self.is_global_enabled():
+            raw = self.get_delete_keywords(chat_id)
+        else:
+            raw = list(
+                dict.fromkeys(
+                    self.get_delete_keywords(0) + self.get_delete_keywords(chat_id)
+                )
+            )
+        return [w for w in raw if w not in forbidden]
 
     # ── Regex Rules ─────────────────────────────────────────────────────
 

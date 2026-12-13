@@ -356,6 +356,15 @@ def _build_switches_view(db: Database, chat_id: int) -> tuple[str, InlineKeyboar
                 )
             ]
         )
+    dk_count = len(db.get_delete_keywords(chat_id))
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text=f"🗑 删除词管理 ({dk_count} 条，只删不罚)",
+                callback_data=f"dk:delwords:{chat_id}:0",
+            )
+        ]
+    )
     rows.append([InlineKeyboardButton(text="🔙 返回主面板", callback_data=f"dk:main:{chat_id}")])
     text = (
         f"<b>🗑 拦截删除设置 — {title}</b>\n"
@@ -511,6 +520,51 @@ def _build_words_view(
     ]
     scope_note = "（全局词库对所有群生效）" if chat_id == 0 else "（全局词库在 🌐 全局设置 中管理）"
     text = f"<b>🚫 违禁词管理 ({total} 条) — {title}</b> {scope_note}\n\n{body}"
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _build_delete_words_view(
+    db: Database, chat_id: int, page: int = 0
+) -> tuple[str, InlineKeyboardMarkup]:
+    title = html.escape(db.get_group_title(chat_id))
+    words = db.get_delete_keywords(chat_id)
+    total = len(words)
+
+    if words:
+        joined = ", ".join(words)
+        if len(joined) > 3400:
+            joined = joined[:3400].rsplit(",", 1)[0] + " ...（内容较长已截断显示）"
+        body = (
+            f"<pre>{html.escape(joined)}</pre>\n"
+            "<i>命中只删除不惩罚；若与违禁词重复，仅保留违禁词。</i>"
+        )
+    else:
+        body = "暂无删除词（命中仅删帖不惩罚；若与违禁词重复会自动保留违禁词）。"
+
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(
+                text="➕ 添加删除词",
+                callback_data=f"dk:ask:{chat_id}:delword",
+            ),
+            InlineKeyboardButton(
+                text="🧹 清空删除词",
+                callback_data=f"dk:clrdk_ask:{chat_id}",
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="🔙 返回拦截删除",
+                callback_data=f"dk:sw:{chat_id}",
+            ),
+            InlineKeyboardButton(
+                text="🏠 主面板",
+                callback_data=f"dk:main:{chat_id}",
+            ),
+        ],
+    ]
+    scope_note = "（全局删除词对所有群生效）" if chat_id == 0 else "（全局删除词在 🌐 全局设置 中管理）"
+    text = f"<b>🗑 删除词管理 ({total} 条) — {title}</b> {scope_note}\n\n{body}"
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -1212,6 +1266,44 @@ def create_panel_router(
             await callback.answer(f"已清空 {removed} 条违禁词", show_alert=True)
             return
 
+        if action == "delwords":
+            text, kb = _build_delete_words_view(db, chat_id, 0)
+            await _safe_edit(callback, text, kb)
+            await callback.answer()
+            return
+
+        if action == "clrdk_ask":
+            total = len(db.get_delete_keywords(chat_id))
+            if total == 0:
+                await callback.answer("当前没有可清空的删除词", show_alert=True)
+                return
+            kb = InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(
+                            text=f"⚠️ 确认清空全部 {total} 条删除词",
+                            callback_data=f"dk:clrdk_do:{chat_id}",
+                        )
+                    ],
+                    [InlineKeyboardButton(text="❌ 取消", callback_data=f"dk:delwords:{chat_id}:0")],
+                ]
+            )
+            await _safe_edit(
+                callback,
+                f"<b>⚠️ 清空确认 — {html.escape(db.get_group_title(chat_id))}</b>\n\n"
+                f"确定要清空全部 <b>{total}</b> 条删除词吗？此操作不可撤销。",
+                kb,
+            )
+            await callback.answer()
+            return
+
+        if action == "clrdk_do":
+            removed = db.clear_delete_keywords(chat_id)
+            text, kb = _build_delete_words_view(db, chat_id, 0)
+            await _safe_edit(callback, text, kb)
+            await callback.answer(f"已清空 {removed} 条删除词", show_alert=True)
+            return
+
         if action == "regex":
             page = int(parts[3]) if len(parts) >= 4 else 0
             text, kb = _build_regexes_view(db, chat_id, page)
@@ -1304,6 +1396,10 @@ def create_panel_router(
                     f"<b>➕ 添加违禁词 — {title}</b>\n\n"
                     "请发送要添加的违禁词（支持换行、逗号或空格批量添加，自动去重）："
                 ),
+                "delword": (
+                    f"<b>➕ 添加删除词（仅删帖不惩罚）— {title}</b>\n\n"
+                    "请发送要添加的删除词（支持换行、逗号或空格批量添加；若与违禁词重复将自动跳过）："
+                ),
                 "regex": f"<b>➕ 添加正则 — {title}</b>\n\n请直接发送一条 Python 正则表达式：",
                 "delregex": (
                     f"<b>🗑 按序号删除正则 — {title}</b>\n\n"
@@ -1363,6 +1459,9 @@ def create_panel_router(
             elif mode == "word":
                 prompt_text = prompts["word"]
                 back_cb = f"dk:words:{chat_id}:0"
+            elif mode == "delword":
+                prompt_text = prompts["delword"]
+                back_cb = f"dk:delwords:{chat_id}:0"
             elif mode in ("regex", "delregex"):
                 prompt_text = prompts[mode]
                 back_cb = f"dk:regex:{chat_id}:0"
@@ -1472,6 +1571,7 @@ def create_panel_router(
                 MessageInput(chat_id=chat_id, user_id=0, text=raw, entities=entities),
                 db.get_settings(chat_id),
                 custom_keywords=db.get_effective_keywords(chat_id),
+                delete_keywords=db.get_effective_delete_keywords(chat_id),
                 custom_regexes=db.get_effective_regexes(chat_id),
                 whitelist_usernames=wl_usernames,
                 dry_run=True,
@@ -1520,6 +1620,23 @@ def create_panel_router(
             text, kb = _build_words_view(db, chat_id, 0)
             await message.answer(
                 f"✅ 新增 {added} 条违禁词（去重跳过 {skipped} 条）。\n\n{text}",
+                reply_markup=kb,
+                parse_mode="HTML",
+            )
+            return
+
+        if mode == "delword":
+            words = [w.strip() for w in re.split(r"[\s,，]+", raw) if w.strip()]
+            if not words:
+                await message.answer("请输入有效删除词。")
+                return
+            unique_words = list(dict.fromkeys(words))
+            added = sum(1 for w in unique_words if db.add_delete_keyword(chat_id, w))
+            skipped = len(unique_words) - added
+            pending_inputs.pop(user.id, None)
+            text, kb = _build_delete_words_view(db, chat_id, 0)
+            await message.answer(
+                f"✅ 新增 {added} 条删除词（跳过 {skipped} 条重复或已存在于违禁词）。\n\n{text}",
                 reply_markup=kb,
                 parse_mode="HTML",
             )

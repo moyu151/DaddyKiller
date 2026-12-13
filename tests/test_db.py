@@ -180,6 +180,31 @@ class TestDatabase(unittest.TestCase):
         self.assertFalse(self.db.is_global_muted(777001))
         self.assertEqual(self.db.get_global_muted_users(), [])
 
+    def test_delete_keywords_and_deduplication_with_forbidden_keywords(self) -> None:
+        g1 = -100301
+        self.db.add_keyword(0, "全局违禁")
+        self.db.add_keyword(g1, "本群违禁")
+
+        # Cannot add delete_keyword if it already exists in global or group forbidden keywords
+        self.assertFalse(self.db.add_delete_keyword(g1, "全局违禁"))
+        self.assertFalse(self.db.add_delete_keyword(g1, "本群违禁"))
+        self.assertFalse(self.db.add_delete_keyword(0, "全局违禁"))
+
+        # Normal delete_keyword succeeds
+        self.assertTrue(self.db.add_delete_keyword(0, "全局仅删"))
+        self.assertTrue(self.db.add_delete_keyword(g1, "本群仅删"))
+        self.assertEqual(
+            self.db.get_effective_delete_keywords(g1),
+            ["全局仅删", "本群仅删"],
+        )
+
+        # Adding a word to forbidden keywords removes it from delete_keywords
+        self.db.add_keyword(0, "全局仅删")
+        self.db.add_keyword(g1, "本群仅删")
+        self.assertEqual(self.db.get_delete_keywords(0), [])
+        self.assertEqual(self.db.get_delete_keywords(g1), [])
+        self.assertEqual(self.db.get_effective_delete_keywords(g1), [])
+
 
 if __name__ == "__main__":
     unittest.main()

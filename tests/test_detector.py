@@ -357,6 +357,16 @@ class TestDetector(unittest.TestCase):
             self._check_with_defaults(self._msg("加➕薇✨信：abc_12345")).delete_only
         )
 
+        # Delete-only keyword -> blocked=True, rule="delete_keyword", delete_only=True
+        res_dk = self.detector.check(
+            self._msg("求资源 仅删测试词"),
+            self.settings,
+            delete_keywords=["仅删测试词"],
+        )
+        self.assertTrue(res_dk.blocked)
+        self.assertEqual(res_dk.rule, "delete_keyword")
+        self.assertTrue(res_dk.delete_only)
+
     # Normal Chinese search queries should pass cleanly
     def test_normal_search_queries_pass(self) -> None:
         queries = [
