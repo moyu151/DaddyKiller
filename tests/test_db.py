@@ -88,6 +88,17 @@ class TestDatabase(unittest.TestCase):
         self.assertEqual(st.muted_count, 1)
         self.assertEqual(st.banned_count, 1)
 
+    def test_groups_registry(self) -> None:
+        self.db.upsert_group(-100111, "测试搜索群")
+        self.assertEqual(self.db.get_group_title(-100111), "测试搜索群")
+        self.assertEqual(self.db.get_groups(), [(-100111, "测试搜索群")])
+
+        self.db.upsert_group(-100111, "新群名")
+        self.assertEqual(self.db.get_group_title(-100111), "新群名")
+
+        self.db.remove_group(-100111)
+        self.assertEqual(self.db.get_groups(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

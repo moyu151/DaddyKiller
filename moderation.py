@@ -164,6 +164,7 @@ def create_moderation_router(
         return False
 
     async def _handle_group_message(message: Message, bot: Bot) -> None:
+        db.upsert_group(message.chat.id, message.chat.title or "")
         if _is_service_message(message):
             return
 

@@ -1,0 +1,73 @@
+"""Unit tests for private-chat UI panel builders and callback_data limits."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from db import Database
+from panel import (
+    _BOOL_LABELS,
+    _NUM_META,
+    _build_groups_view,
+    _build_limits_view,
+    _build_main_view,
+    _build_num_editor_view,
+    _build_regexes_view,
+    _build_switches_view,
+    _build_whitelist_view,
+    _build_words_view,
+)
+
+
+class TestPanelViews(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.db = Database(Path(self._tmpdir.name) / "panel_test.db")
+        self.chat_id = -1001987654321
+        self.db.upsert_group(self.chat_id, "中文搜索测试群")
+
+    def tearDown(self) -> None:
+        self.db.close()
+        self._tmpdir.cleanup()
+
+    def _assert_callbacks_valid(self, kb) -> None:
+        for row in kb.inline_keyboard:
+            for btn in row:
+                if btn.callback_data is not None:
+                    self.assertLessEqual(
+                        len(btn.callback_data.encode("utf-8")),
+                        64,
+                        f"callback_data exceeds 64 bytes: {btn.callback_data}",
+                    )
+
+    def test_all_panel_views_render_with_valid_callbacks(self) -> None:
+        self.db.add_keyword(self.chat_id, "这是一个非常长的自定义违禁词测试条目用于验证不会超出长度限制")
+        self.db.add_regex(self.chat_id, r"(?:vx|wx)\s*[:：]\s*[a-z0-9_]{5,20}")
+        self.db.add_whitelist_user(self.chat_id, 123456789)
+        self.db.add_whitelist_username(self.chat_id, "@my_search_bot")
+
+        for text, kb in (
+            _build_groups_view([]),
+            _build_groups_view([(self.chat_id, "中文搜索测试群")]),
+            _build_main_view(self.db, self.chat_id),
+            _build_switches_view(self.db, self.chat_id),
+            _build_limits_view(self.db, self.chat_id),
+            _build_words_view(self.db, self.chat_id, 0),
+            _build_regexes_view(self.db, self.chat_id, 0),
+            _build_whitelist_view(self.db, self.chat_id, 0),
+        ):
+            self.assertTrue(text)
+            self._assert_callbacks_valid(kb)
+
+        for key in _NUM_META:
+            text, kb = _build_num_editor_view(self.db, self.chat_id, key)
+            self.assertTrue(text)
+            self._assert_callbacks_valid(kb)
+
+        # Verify all 9 boolean switches are rendered
+        _, sw_kb = _build_switches_view(self.db, self.chat_id)
+        self.assertEqual(len(sw_kb.inline_keyboard), len(_BOOL_LABELS) + 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

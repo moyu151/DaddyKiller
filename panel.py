@@ -1,0 +1,900 @@
+"""Private-chat interactive Inline Keyboard control panel for DaddyKillerBOT."""
+
+from __future__ import annotations
+
+import html
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramAPIError
+from aiogram.filters import Command, CommandObject
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
+
+from admin_cache import AdminCache
+from config import Config
+from db import Database, validate_setting
+from detector import Detector, EntityInfo, MessageInput
+
+PAGE_SIZE = 8
+
+_BOOL_LABELS: tuple[tuple[str, str], ...] = (
+    ("enabled", "总开关"),
+    ("block_links", "拦截链接 / t.me"),
+    ("block_mentions", "拦截未授权 @提及"),
+    ("block_forwards", "拦截转发消息"),
+    ("block_sender_chat", "拦截频道马甲"),
+    ("block_via_bot", "拦截内联机器人"),
+    ("block_media", "拦截图片/视频/文件"),
+    ("check_profile", "检查昵称/用户名"),
+    ("notify_delete", "拦截提示自动销毁"),
+)
+
+_NUM_META: dict[str, tuple[str, tuple[int, ...], str]] = {
+    "max_length": ("最大字数", (0, 30, 60, 100, 150), "字（0=不限）"),
+    "max_lines": ("最大行数", (0, 2, 3, 5, 8), "行（0=不限）"),
+    "flood_count": ("刷屏条数阈值", (0, 3, 5, 8, 10), "条（0=关闭）"),
+    "flood_window": ("刷屏统计窗口", (5, 10, 15, 30, 60), "秒"),
+    "mute_minutes": ("禁言时长", (10, 30, 60, 360, 1440), "分钟"),
+    "warn_before_ban": ("累计违规封禁", (0, 2, 3, 5, 10), "次（0=不升级）"),
+}
+
+_ACTION_LABELS: dict[str, str] = {
+    "delete": "仅删帖",
+    "delete_mute": "删帖 + 禁言",
+    "delete_ban": "删帖 + 封禁",
+}
+
+_ACTION_ORDER: tuple[str, ...] = ("delete", "delete_mute", "delete_ban")
+
+
+@dataclass(slots=True)
+class PendingInput:
+    chat_id: int
+    mode: str  # "word" | "regex" | "wl" | "test" | "num:<key>"
+    panel_msg_id: int
+
+
+async def _can_manage(
+    bot: Bot,
+    config: Config,
+    admin_cache: AdminCache,
+    chat_id: int,
+    user_id: int,
+) -> bool:
+    if user_id in config.super_admins:
+        return True
+    return await admin_cache.is_admin(bot, chat_id, user_id)
+
+
+async def _managed_groups_for_user(
+    bot: Bot,
+    config: Config,
+    db: Database,
+    admin_cache: AdminCache,
+    user_id: int,
+) -> list[tuple[int, str]]:
+    all_groups = db.get_groups()
+    if user_id in config.super_admins:
+        return all_groups
+    managed: list[tuple[int, str]] = []
+    for chat_id, title in all_groups:
+        if await admin_cache.is_admin(bot, chat_id, user_id):
+            managed.append((chat_id, title))
+    return managed
+
+
+def _build_groups_view(groups: list[tuple[int, str]]) -> tuple[str, InlineKeyboardMarkup]:
+    if not groups:
+        text = (
+            "<b>🤖 DaddyKillerBOT 控制面板</b>\n\n"
+            "暂未检测到你管理的群组。\n"
+            "请先将机器人拉入群组并设为管理员，然后在群里发送任意消息或 <code>/panel</code>。"
+        )
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="🔄 重新检测", callback_data="dk:groups")]
+            ]
+        )
+        return text, kb
+
+    rows: list[list[InlineKeyboardButton]] = []
+    for chat_id, title in groups[:20]:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"💬 {title[:28]}",
+                    callback_data=f"dk:main:{chat_id}",
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton(text="🔄 刷新群列表", callback_data="dk:groups")])
+    text = (
+        "<b>🤖 DaddyKillerBOT 控制面板</b>\n\n"
+        f"请选择要管理的群组（共 {len(groups)} 个）："
+    )
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _build_main_view(db: Database, chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    title = html.escape(db.get_group_title(chat_id))
+    s = db.get_settings(chat_id)
+    kw_count = len(db.get_keywords(chat_id))
+    re_count = len(db.get_regexes(chat_id))
+    wl_count = len(db.get_whitelist_users(chat_id)) + len(db.get_whitelist_usernames(chat_id))
+    stats = db.get_stats(chat_id)
+
+    enabled_str = "✅ 运行中" if int(s["enabled"]) else "⏸ 已暂停"
+    action_str = _ACTION_LABELS.get(str(s["action"]), str(s["action"]))
+
+    text = (
+        f"<b>🛡 {title}</b>\n"
+        f"群组 ID：<code>{chat_id}</code>\n\n"
+        f"• 状态：{enabled_str}\n"
+        f"• 处置方式：<b>{action_str}</b>（禁言 {s['mute_minutes']} 分钟 / {s['warn_before_ban']} 次封禁）\n"
+        f"• 长度/刷屏：≤{s['max_length']} 字 · ≤{s['max_lines']} 行 · {s['flood_count']}条/{s['flood_window']}秒\n"
+        f"• 词库/正则/白名单：{kw_count} 词 · {re_count} 正则 · {wl_count} 白名单\n"
+        f"• 累计拦截：删帖 {stats.deleted_count} | 禁言 {stats.muted_count} | 封禁 {stats.banned_count}"
+    )
+
+    toggle_master_label = "⏸ 暂停拦截" if int(s["enabled"]) else "▶️ 开启拦截"
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=toggle_master_label,
+                    callback_data=f"dk:togm:{chat_id}",
+                ),
+                InlineKeyboardButton(
+                    text="🛡 拦截开关 (9项)",
+                    callback_data=f"dk:sw:{chat_id}",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="⚙️ 阈值与惩罚",
+                    callback_data=f"dk:lim:{chat_id}",
+                ),
+                InlineKeyboardButton(
+                    text="🧪 离线测试",
+                    callback_data=f"dk:ask:{chat_id}:test",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text=f"🚫 违禁词 ({kw_count})",
+                    callback_data=f"dk:words:{chat_id}:0",
+                ),
+                InlineKeyboardButton(
+                    text=f"🧩 正则 ({re_count})",
+                    callback_data=f"dk:regex:{chat_id}:0",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text=f"✅ 白名单 ({wl_count})",
+                    callback_data=f"dk:wl:{chat_id}:0",
+                ),
+                InlineKeyboardButton(
+                    text="🔄 刷新",
+                    callback_data=f"dk:main:{chat_id}",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🔙 切换群组",
+                    callback_data="dk:groups",
+                )
+            ],
+        ]
+    )
+    return text, kb
+
+
+def _build_switches_view(db: Database, chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    title = html.escape(db.get_group_title(chat_id))
+    s = db.get_settings(chat_id)
+    rows: list[list[InlineKeyboardButton]] = []
+    for key, label in _BOOL_LABELS:
+        icon = "✅" if int(s[key]) else "❌"
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"{icon} {label}",
+                    callback_data=f"dk:tog:{chat_id}:{key}",
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton(text="🔙 返回主面板", callback_data=f"dk:main:{chat_id}")])
+    text = f"<b>🛡 拦截开关设置 — {title}</b>\n点击按钮立即切换（实时生效）："
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _build_limits_view(db: Database, chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    title = html.escape(db.get_group_title(chat_id))
+    s = db.get_settings(chat_id)
+    act = str(s["action"])
+    act_label = _ACTION_LABELS.get(act, act)
+
+    text = (
+        f"<b>⚙️ 阈值与惩罚设置 — {title}</b>\n\n"
+        f"• 当前处置方式：<b>{act_label}</b>\n"
+        f"• 最大字数：<code>{s['max_length']}</code>（0=不限）\n"
+        f"• 最大行数：<code>{s['max_lines']}</code>（0=不限）\n"
+        f"• 防刷屏：<code>{s['flood_count']}</code> 条 / <code>{s['flood_window']}</code> 秒\n"
+        f"• 禁言时长：<code>{s['mute_minutes']}</code> 分钟\n"
+        f"• 累计升级封禁：<code>{s['warn_before_ban']}</code> 次（0=不升级）"
+    )
+
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(
+                text=f"🔨 处置方式：{act_label}（点此切换）",
+                callback_data=f"dk:act:{chat_id}",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text=f"📏 字数上限 ({s['max_length']})",
+                callback_data=f"dk:num:{chat_id}:max_length",
+            ),
+            InlineKeyboardButton(
+                text=f"📐 行数上限 ({s['max_lines']})",
+                callback_data=f"dk:num:{chat_id}:max_lines",
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text=f"🌊 刷屏条数 ({s['flood_count']})",
+                callback_data=f"dk:num:{chat_id}:flood_count",
+            ),
+            InlineKeyboardButton(
+                text=f"⏱ 刷屏窗口 ({s['flood_window']}s)",
+                callback_data=f"dk:num:{chat_id}:flood_window",
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text=f"🔇 禁言时长 ({s['mute_minutes']}m)",
+                callback_data=f"dk:num:{chat_id}:mute_minutes",
+            ),
+            InlineKeyboardButton(
+                text=f"⚠️ 升级封禁 ({s['warn_before_ban']}次)",
+                callback_data=f"dk:num:{chat_id}:warn_before_ban",
+            ),
+        ],
+        [InlineKeyboardButton(text="🔙 返回主面板", callback_data=f"dk:main:{chat_id}")],
+    ]
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _build_num_editor_view(
+    db: Database, chat_id: int, key: str
+) -> tuple[str, InlineKeyboardMarkup]:
+    title = html.escape(db.get_group_title(chat_id))
+    s = db.get_settings(chat_id)
+    label, presets, unit = _NUM_META[key]
+    current = s[key]
+
+    preset_row = [
+        InlineKeyboardButton(
+            text=f"{'• ' if current == val else ''}{val}",
+            callback_data=f"dk:setv:{chat_id}:{key}:{val}",
+        )
+        for val in presets
+    ]
+    rows = [
+        preset_row,
+        [
+            InlineKeyboardButton(
+                text="✏️ 自定义输入数值",
+                callback_data=f"dk:ask:{chat_id}:num:{key}",
+            )
+        ],
+        [InlineKeyboardButton(text="🔙 返回阈值设置", callback_data=f"dk:lim:{chat_id}")],
+    ]
+    text = (
+        f"<b>⚙️ {label} — {title}</b>\n\n"
+        f"当前值：<code>{current}</code> {unit}\n"
+        "请选择常用预设，或点击「自定义输入数值」："
+    )
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _build_words_view(
+    db: Database, chat_id: int, page: int
+) -> tuple[str, InlineKeyboardMarkup]:
+    title = html.escape(db.get_group_title(chat_id))
+    words = db.get_keywords(chat_id)
+    total = len(words)
+    max_page = max(0, (total - 1) // PAGE_SIZE)
+    page = max(0, min(page, max_page))
+    slice_items = words[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
+
+    rows: list[list[InlineKeyboardButton]] = []
+    for idx, word in enumerate(slice_items):
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"🗑 {word[:28]}",
+                    callback_data=f"dk:dw:{chat_id}:{idx}:{page}",
+                )
+            ]
+        )
+
+    nav_row: list[InlineKeyboardButton] = []
+    if page > 0:
+        nav_row.append(
+            InlineKeyboardButton(text="⬅️ 上一页", callback_data=f"dk:words:{chat_id}:{page - 1}")
+        )
+    if page < max_page:
+        nav_row.append(
+            InlineKeyboardButton(text="➡️ 下一页", callback_data=f"dk:words:{chat_id}:{page + 1}")
+        )
+    if nav_row:
+        rows.append(nav_row)
+
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="➕ 添加违禁词",
+                callback_data=f"dk:ask:{chat_id}:word",
+            ),
+            InlineKeyboardButton(
+                text="🔙 返回主面板",
+                callback_data=f"dk:main:{chat_id}",
+            ),
+        ]
+    )
+    hint = "点击词条即可删除（内置词库始终生效）。" if words else "暂无自定义违禁词（内置词库仍生效）。"
+    text = (
+        f"<b>🚫 自定义违禁词 ({total} 条) — {title}</b>\n"
+        f"第 {page + 1}/{max_page + 1} 页 · {hint}"
+    )
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _build_regexes_view(
+    db: Database, chat_id: int, page: int
+) -> tuple[str, InlineKeyboardMarkup]:
+    title = html.escape(db.get_group_title(chat_id))
+    regexes = db.get_regexes(chat_id)
+    total = len(regexes)
+    max_page = max(0, (total - 1) // PAGE_SIZE)
+    page = max(0, min(page, max_page))
+    slice_items = regexes[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
+
+    rows: list[list[InlineKeyboardButton]] = []
+    for idx, pat in enumerate(slice_items):
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"🗑 {pat[:28]}",
+                    callback_data=f"dk:dr:{chat_id}:{idx}:{page}",
+                )
+            ]
+        )
+
+    nav_row: list[InlineKeyboardButton] = []
+    if page > 0:
+        nav_row.append(
+            InlineKeyboardButton(text="⬅️ 上一页", callback_data=f"dk:regex:{chat_id}:{page - 1}")
+        )
+    if page < max_page:
+        nav_row.append(
+            InlineKeyboardButton(text="➡️ 下一页", callback_data=f"dk:regex:{chat_id}:{page + 1}")
+        )
+    if nav_row:
+        rows.append(nav_row)
+
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="➕ 添加正则",
+                callback_data=f"dk:ask:{chat_id}:regex",
+            ),
+            InlineKeyboardButton(
+                text="🔙 返回主面板",
+                callback_data=f"dk:main:{chat_id}",
+            ),
+        ]
+    )
+    hint = "点击规则即可删除。" if regexes else "暂无自定义正则（内置正则仍生效）。"
+    text = (
+        f"<b>🧩 自定义正则 ({total} 条) — {title}</b>\n"
+        f"第 {page + 1}/{max_page + 1} 页 · {hint}"
+    )
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _whitelist_items(db: Database, chat_id: int) -> list[tuple[str, str]]:
+    users = [("uid", str(u)) for u in sorted(db.get_whitelist_users(chat_id))]
+    names = [("uname", u) for u in sorted(db.get_whitelist_usernames(chat_id))]
+    return names + users
+
+
+def _build_whitelist_view(
+    db: Database, chat_id: int, page: int
+) -> tuple[str, InlineKeyboardMarkup]:
+    title = html.escape(db.get_group_title(chat_id))
+    items = _whitelist_items(db, chat_id)
+    total = len(items)
+    max_page = max(0, (total - 1) // PAGE_SIZE)
+    page = max(0, min(page, max_page))
+    slice_items = items[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
+
+    rows: list[list[InlineKeyboardButton]] = []
+    for idx, (kind, val) in enumerate(slice_items):
+        label = f"🗑 @{val}" if kind == "uname" else f"🗑 ID: {val}"
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=label,
+                    callback_data=f"dk:du:{chat_id}:{idx}:{page}",
+                )
+            ]
+        )
+
+    nav_row: list[InlineKeyboardButton] = []
+    if page > 0:
+        nav_row.append(
+            InlineKeyboardButton(text="⬅️ 上一页", callback_data=f"dk:wl:{chat_id}:{page - 1}")
+        )
+    if page < max_page:
+        nav_row.append(
+            InlineKeyboardButton(text="➡️ 下一页", callback_data=f"dk:wl:{chat_id}:{page + 1}")
+        )
+    if nav_row:
+        rows.append(nav_row)
+
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="➕ 添加白名单",
+                callback_data=f"dk:ask:{chat_id}:wl",
+            ),
+            InlineKeyboardButton(
+                text="🔙 返回主面板",
+                callback_data=f"dk:main:{chat_id}",
+            ),
+        ]
+    )
+    hint = "点击条目即可移出白名单。" if items else "当前暂无白名单成员/机器人。"
+    text = (
+        f"<b>✅ 白名单管理 ({total} 项) — {title}</b>\n"
+        f"第 {page + 1}/{max_page + 1} 页 · {hint}"
+    )
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def _safe_edit(
+    callback: CallbackQuery,
+    text: str,
+    reply_markup: InlineKeyboardMarkup,
+) -> None:
+    msg = callback.message
+    if not isinstance(msg, Message):
+        return
+    try:
+        await msg.edit_text(text, reply_markup=reply_markup, parse_mode="HTML")
+    except TelegramAPIError:
+        pass
+
+
+def create_panel_router(
+    config: Config,
+    db: Database,
+    detector: Detector,
+    admin_cache: AdminCache,
+) -> Router:
+    router = Router(name="private_panel")
+    pending_inputs: dict[int, PendingInput] = {}
+
+    @router.message(F.chat.type == "private", Command("start", "panel", "menu", "settings"))
+    async def pm_start(message: Message, command: CommandObject, bot: Bot) -> None:
+        user = message.from_user
+        if user is None:
+            return
+        pending_inputs.pop(user.id, None)
+
+        arg = (command.args or "").strip()
+        if arg.startswith("g_"):
+            try:
+                target_chat_id = int(arg[2:])
+            except ValueError:
+                target_chat_id = 0
+            if target_chat_id and await _can_manage(
+                bot, config, admin_cache, target_chat_id, user.id
+            ):
+                text, kb = _build_main_view(db, target_chat_id)
+                await message.answer(text, reply_markup=kb, parse_mode="HTML")
+                return
+            if target_chat_id:
+                await message.answer("❌ 你不是该群管理员，无法管理此群。")
+                return
+
+        groups = await _managed_groups_for_user(bot, config, db, admin_cache, user.id)
+        if len(groups) == 1:
+            text, kb = _build_main_view(db, groups[0][0])
+            await message.answer(text, reply_markup=kb, parse_mode="HTML")
+            return
+
+        text, kb = _build_groups_view(groups)
+        await message.answer(text, reply_markup=kb, parse_mode="HTML")
+
+    @router.callback_query(F.data.startswith("dk:"))
+    async def on_panel_callback(callback: CallbackQuery, bot: Bot) -> None:
+        user = callback.from_user
+        data = callback.data or ""
+        parts = data.split(":")
+        action = parts[1] if len(parts) > 1 else ""
+
+        if action == "groups":
+            pending_inputs.pop(user.id, None)
+            groups = await _managed_groups_for_user(bot, config, db, admin_cache, user.id)
+            text, kb = _build_groups_view(groups)
+            await _safe_edit(callback, text, kb)
+            await callback.answer()
+            return
+
+        if len(parts) < 3:
+            await callback.answer()
+            return
+
+        try:
+            chat_id = int(parts[2])
+        except ValueError:
+            await callback.answer("无效群组", show_alert=True)
+            return
+
+        if not await _can_manage(bot, config, admin_cache, chat_id, user.id):
+            await callback.answer("❌ 你不是该群管理员", show_alert=True)
+            return
+
+        if action == "cancel":
+            pending_inputs.pop(user.id, None)
+            text, kb = _build_main_view(db, chat_id)
+            await _safe_edit(callback, text, kb)
+            await callback.answer("已取消")
+            return
+
+        if action == "main":
+            pending_inputs.pop(user.id, None)
+            text, kb = _build_main_view(db, chat_id)
+            await _safe_edit(callback, text, kb)
+            await callback.answer()
+            return
+
+        if action == "togm":
+            s = db.get_settings(chat_id)
+            new_val = 0 if int(s["enabled"]) else 1
+            db.set_setting(chat_id, "enabled", new_val)
+            text, kb = _build_main_view(db, chat_id)
+            await _safe_edit(callback, text, kb)
+            await callback.answer("已开启拦截" if new_val else "已暂停拦截")
+            return
+
+        if action == "sw":
+            text, kb = _build_switches_view(db, chat_id)
+            await _safe_edit(callback, text, kb)
+            await callback.answer()
+            return
+
+        if action == "tog" and len(parts) >= 4:
+            key = parts[3]
+            s = db.get_settings(chat_id)
+            if key in s:
+                new_val = 0 if int(s[key]) else 1
+                db.set_setting(chat_id, key, new_val)
+                text, kb = _build_switches_view(db, chat_id)
+                await _safe_edit(callback, text, kb)
+                await callback.answer("已开启" if new_val else "已关闭")
+                return
+
+        if action == "lim":
+            text, kb = _build_limits_view(db, chat_id)
+            await _safe_edit(callback, text, kb)
+            await callback.answer()
+            return
+
+        if action == "act":
+            s = db.get_settings(chat_id)
+            cur = str(s["action"])
+            idx = _ACTION_ORDER.index(cur) if cur in _ACTION_ORDER else 0
+            nxt = _ACTION_ORDER[(idx + 1) % len(_ACTION_ORDER)]
+            db.set_setting(chat_id, "action", nxt)
+            text, kb = _build_limits_view(db, chat_id)
+            await _safe_edit(callback, text, kb)
+            await callback.answer(f"已切换为：{_ACTION_LABELS[nxt]}")
+            return
+
+        if action == "num" and len(parts) >= 4:
+            key = parts[3]
+            if key in _NUM_META:
+                text, kb = _build_num_editor_view(db, chat_id, key)
+                await _safe_edit(callback, text, kb)
+                await callback.answer()
+                return
+
+        if action == "setv" and len(parts) >= 5:
+            key, raw_val = parts[3], parts[4]
+            ok, parsed, err = validate_setting(key, raw_val)
+            if not ok:
+                await callback.answer(err, show_alert=True)
+                return
+            db.set_setting(chat_id, key, parsed)
+            text, kb = _build_num_editor_view(db, chat_id, key)
+            await _safe_edit(callback, text, kb)
+            await callback.answer(f"已更新为 {parsed}")
+            return
+
+        if action == "words":
+            page = int(parts[3]) if len(parts) >= 4 else 0
+            text, kb = _build_words_view(db, chat_id, page)
+            await _safe_edit(callback, text, kb)
+            await callback.answer()
+            return
+
+        if action == "dw" and len(parts) >= 5:
+            idx, page = int(parts[3]), int(parts[4])
+            words = db.get_keywords(chat_id)
+            abs_idx = page * PAGE_SIZE + idx
+            if 0 <= abs_idx < len(words):
+                db.delete_keyword(chat_id, words[abs_idx])
+                await callback.answer(f"已删除：{words[abs_idx]}")
+            else:
+                await callback.answer()
+            text, kb = _build_words_view(db, chat_id, page)
+            await _safe_edit(callback, text, kb)
+            return
+
+        if action == "regex":
+            page = int(parts[3]) if len(parts) >= 4 else 0
+            text, kb = _build_regexes_view(db, chat_id, page)
+            await _safe_edit(callback, text, kb)
+            await callback.answer()
+            return
+
+        if action == "dr" and len(parts) >= 5:
+            idx, page = int(parts[3]), int(parts[4])
+            regexes = db.get_regexes(chat_id)
+            abs_idx = page * PAGE_SIZE + idx
+            if 0 <= abs_idx < len(regexes):
+                db.delete_regex(chat_id, regexes[abs_idx])
+                await callback.answer("已删除正则")
+            else:
+                await callback.answer()
+            text, kb = _build_regexes_view(db, chat_id, page)
+            await _safe_edit(callback, text, kb)
+            return
+
+        if action == "wl":
+            page = int(parts[3]) if len(parts) >= 4 else 0
+            text, kb = _build_whitelist_view(db, chat_id, page)
+            await _safe_edit(callback, text, kb)
+            await callback.answer()
+            return
+
+        if action == "du" and len(parts) >= 5:
+            idx, page = int(parts[3]), int(parts[4])
+            items = _whitelist_items(db, chat_id)
+            abs_idx = page * PAGE_SIZE + idx
+            if 0 <= abs_idx < len(items):
+                kind, val = items[abs_idx]
+                if kind == "uid":
+                    db.remove_whitelist_user(chat_id, int(val))
+                else:
+                    db.remove_whitelist_username(chat_id, val)
+                await callback.answer("已移出白名单")
+            else:
+                await callback.answer()
+            text, kb = _build_whitelist_view(db, chat_id, page)
+            await _safe_edit(callback, text, kb)
+            return
+
+        if action == "ask" and len(parts) >= 4:
+            mode = ":".join(parts[3:])
+            msg_id = callback.message.message_id if isinstance(callback.message, Message) else 0
+            pending_inputs[user.id] = PendingInput(
+                chat_id=chat_id, mode=mode, panel_msg_id=msg_id
+            )
+            title = html.escape(db.get_group_title(chat_id))
+            prompts = {
+                "word": f"<b>➕ 添加违禁词 — {title}</b>\n\n请直接发送要添加的违禁词（支持换行批量添加）：",
+                "regex": f"<b>➕ 添加自定义正则 — {title}</b>\n\n请直接发送一条 Python 正则表达式：",
+                "wl": (
+                    f"<b>➕ 添加白名单 — {title}</b>\n\n"
+                    "请发送 <code>@username</code>、用户数字 ID，或直接转发该用户的消息："
+                ),
+                "test": (
+                    f"<b>🧪 离线模拟测试 — {title}</b>\n\n"
+                    "请直接发送待检测文本（可连续发送多条测试，不会计入防刷屏）："
+                ),
+            }
+            if mode.startswith("num:"):
+                key = mode.split(":", 1)[1]
+                label = _NUM_META.get(key, (key,))[0]
+                prompt_text = f"<b>✏️ 自定义 {label} — {title}</b>\n\n请直接发送一个整数："
+                back_cb = f"dk:num:{chat_id}:{key}"
+            else:
+                prompt_text = prompts.get(mode, "请输入内容：")
+                back_cb = f"dk:main:{chat_id}"
+
+            kb = InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [InlineKeyboardButton(text="❌ 取消并返回", callback_data=back_cb)]
+                ]
+            )
+            await _safe_edit(callback, prompt_text, kb)
+            await callback.answer()
+            return
+
+        await callback.answer()
+
+    @router.message(F.chat.type == "private")
+    async def pm_text_input(message: Message, bot: Bot) -> None:
+        user = message.from_user
+        if user is None:
+            return
+
+        pending = pending_inputs.get(user.id)
+        if pending is None:
+            groups = await _managed_groups_for_user(bot, config, db, admin_cache, user.id)
+            text, kb = _build_groups_view(groups)
+            await message.answer(text, reply_markup=kb, parse_mode="HTML")
+            return
+
+        chat_id = pending.chat_id
+        if not await _can_manage(bot, config, admin_cache, chat_id, user.id):
+            pending_inputs.pop(user.id, None)
+            await message.answer("❌ 你已不再是该群管理员。")
+            return
+
+        mode = pending.mode
+        raw = (message.text or message.caption or "").strip()
+
+        if mode == "test":
+            if not raw:
+                await message.answer("请发送文本消息进行测试。")
+                return
+            entities: list[EntityInfo] = []
+            if message.text and message.entities:
+                for ent in message.entities:
+                    if ent.type in ("url", "text_link", "mention"):
+                        entities.append(
+                            EntityInfo(
+                                type=ent.type,
+                                text=ent.extract_from(message.text),
+                                url=ent.url or "",
+                            )
+                        )
+            result = detector.check(
+                MessageInput(chat_id=chat_id, user_id=0, text=raw, entities=entities),
+                db.get_settings(chat_id),
+                custom_keywords=db.get_keywords(chat_id),
+                custom_regexes=db.get_regexes(chat_id),
+                whitelist_usernames=db.get_whitelist_usernames(chat_id),
+                dry_run=True,
+            )
+            kb = InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(
+                            text="🔙 返回主面板",
+                            callback_data=f"dk:main:{chat_id}",
+                        )
+                    ]
+                ]
+            )
+            if result.blocked:
+                detail_line = (
+                    f"\n• 命中片段：<code>{html.escape(result.detail)}</code>"
+                    if result.detail
+                    else ""
+                )
+                await message.answer(
+                    f"🚫 <b>会被拦截</b>\n"
+                    f"• 规则：<code>{html.escape(result.rule)}</code>\n"
+                    f"• 原因：{html.escape(result.reason)}{detail_line}\n\n"
+                    "可继续发送下一条文本测试，或点击返回：",
+                    reply_markup=kb,
+                    parse_mode="HTML",
+                )
+            else:
+                await message.answer(
+                    "✅ <b>通过检测</b>（未命中任何拦截规则）\n\n可继续发送下一条文本测试，或点击返回：",
+                    reply_markup=kb,
+                    parse_mode="HTML",
+                )
+            return
+
+        if mode == "word":
+            words = [w.strip() for w in raw.splitlines() if w.strip()]
+            if not words:
+                await message.answer("请输入有效违禁词。")
+                return
+            added = sum(1 for w in words if db.add_keyword(chat_id, w))
+            pending_inputs.pop(user.id, None)
+            text, kb = _build_words_view(db, chat_id, 0)
+            await message.answer(
+                f"✅ 新增 {added} 条违禁词。\n\n{text}",
+                reply_markup=kb,
+                parse_mode="HTML",
+            )
+            return
+
+        if mode == "regex":
+            if not raw:
+                await message.answer("请输入正则表达式。")
+                return
+            try:
+                re.compile(raw)
+            except re.error as exc:
+                await message.answer(
+                    f"❌ 正则语法错误：<code>{html.escape(str(exc))}</code>\n请重新发送：",
+                    parse_mode="HTML",
+                )
+                return
+            db.add_regex(chat_id, raw)
+            pending_inputs.pop(user.id, None)
+            text, kb = _build_regexes_view(db, chat_id, 0)
+            await message.answer(
+                f"✅ 已添加正则 <code>{html.escape(raw)}</code>。\n\n{text}",
+                reply_markup=kb,
+                parse_mode="HTML",
+            )
+            return
+
+        if mode == "wl":
+            added_msg = ""
+            fwd = message.forward_origin
+            if fwd and getattr(fwd, "sender_user", None):
+                uid = fwd.sender_user.id
+                db.add_whitelist_user(chat_id, uid)
+                added_msg = f"✅ 已将用户 ID <code>{uid}</code> 加入白名单。"
+            elif raw.isdigit():
+                uid = int(raw)
+                db.add_whitelist_user(chat_id, uid)
+                added_msg = f"✅ 已将用户 ID <code>{uid}</code> 加入白名单。"
+            elif raw.startswith("@") or re.fullmatch(r"[a-zA-Z0-9_]{3,32}", raw):
+                uname = raw.lstrip("@").lower()
+                db.add_whitelist_username(chat_id, uname)
+                added_msg = f"✅ 已将 <code>@{html.escape(uname)}</code> 加入白名单。"
+            else:
+                await message.answer(
+                    "❌ 未识别，请发送 <code>@username</code>、数字 ID，或转发对方消息：",
+                    parse_mode="HTML",
+                )
+                return
+
+            pending_inputs.pop(user.id, None)
+            text, kb = _build_whitelist_view(db, chat_id, 0)
+            await message.answer(
+                f"{added_msg}\n\n{text}",
+                reply_markup=kb,
+                parse_mode="HTML",
+            )
+            return
+
+        if mode.startswith("num:"):
+            key = mode.split(":", 1)[1]
+            ok, parsed, err = validate_setting(key, raw)
+            if not ok:
+                await message.answer(f"❌ {html.escape(err)}\n请重新输入：", parse_mode="HTML")
+                return
+            db.set_setting(chat_id, key, parsed)
+            pending_inputs.pop(user.id, None)
+            text, kb = _build_num_editor_view(db, chat_id, key)
+            await message.answer(
+                f"✅ 已更新 <code>{html.escape(key)}</code> = <code>{parsed}</code>。\n\n{text}",
+                reply_markup=kb,
+                parse_mode="HTML",
+            )
+
+    return router

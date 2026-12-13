@@ -16,6 +16,7 @@ from config import load_config
 from db import Database
 from detector import Detector
 from moderation import create_moderation_router
+from panel import create_panel_router
 
 
 def _setup_logging(level_name: str) -> None:
@@ -42,7 +43,8 @@ async def main() -> None:
     )
     dp = Dispatcher()
 
-    # Register commands router before moderation router
+    # Register private UI panel, group shortcuts, then group moderation
+    dp.include_router(create_panel_router(config, db, detector, admin_cache))
     dp.include_router(create_commands_router(config, db, detector, admin_cache))
     dp.include_router(create_moderation_router(config, db, detector, admin_cache))
 
@@ -57,7 +59,7 @@ async def main() -> None:
     try:
         await dp.start_polling(
             bot,
-            allowed_updates=["message", "edited_message"],
+            allowed_updates=["message", "edited_message", "callback_query", "my_chat_member"],
             drop_pending_updates=True,
         )
     finally:

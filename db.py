@@ -176,9 +176,19 @@ class Database:
                 muted_count   INTEGER NOT NULL DEFAULT 0,
                 banned_count  INTEGER NOT NULL DEFAULT 0
             );
+
+            CREATE TABLE IF NOT EXISTS groups (
+                chat_id    INTEGER PRIMARY KEY,
+                title      TEXT NOT NULL DEFAULT '',
+                updated_at INTEGER NOT NULL DEFAULT 0
+            );
             """
         )
         self._conn.commit()
+        self._seen_groups: dict[int, str] = {
+            int(r["chat_id"]): str(r["title"])
+            for r in self._conn.execute("SELECT chat_id, title FROM groups").fetchall()
+        }
 
     def close(self) -> None:
         self._conn.close()
@@ -392,3 +402,41 @@ class Database:
             muted_count=int(row["muted_count"]),
             banned_count=int(row["banned_count"]),
         )
+
+    # ── Known Groups Registry ───────────────────────────────────────────
+
+    def upsert_group(self, chat_id: int, title: str) -> None:
+        clean_title = (title or "").strip() or str(chat_id)
+        if self._seen_groups.get(chat_id) == clean_title:
+            return
+        self._conn.execute(
+            """
+            INSERT INTO groups (chat_id, title, updated_at)
+            VALUES (?, ?, strftime('%s', 'now'))
+            ON CONFLICT(chat_id) DO UPDATE SET
+                title = excluded.title,
+                updated_at = excluded.updated_at
+            """,
+            (chat_id, clean_title),
+        )
+        self._conn.commit()
+        self._seen_groups[chat_id] = clean_title
+
+    def remove_group(self, chat_id: int) -> None:
+        self._conn.execute("DELETE FROM groups WHERE chat_id = ?", (chat_id,))
+        self._conn.commit()
+        self._seen_groups.pop(chat_id, None)
+
+    def get_groups(self) -> list[tuple[int, str]]:
+        rows = self._conn.execute(
+            "SELECT chat_id, title FROM groups ORDER BY updated_at DESC"
+        ).fetchall()
+        return [(int(r["chat_id"]), str(r["title"])) for r in rows]
+
+    def get_group_title(self, chat_id: int) -> str:
+        if chat_id in self._seen_groups:
+            return self._seen_groups[chat_id]
+        row = self._conn.execute(
+            "SELECT title FROM groups WHERE chat_id = ?", (chat_id,)
+        ).fetchone()
+        return str(row["title"]) if row else str(chat_id)
