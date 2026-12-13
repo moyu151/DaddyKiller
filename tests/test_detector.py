@@ -132,6 +132,15 @@ class TestDetector(unittest.TestCase):
         self.assertTrue(res_custom.blocked)
         self.assertEqual(res_custom.rule, "custom_keyword")
 
+        # Turning off builtin_keywords disables built-in keywords but keeps custom keywords
+        s_off = dict(self.settings, builtin_keywords=0)
+        self.assertFalse(self.detector.check(self._msg("同✨城🔥約砲"), s_off).blocked)
+        self.assertTrue(
+            self.detector.check(
+                self._msg("最新 暴⚡富⚡密⚡码"), s_off, custom_keywords=["暴富密码"]
+            ).blocked
+        )
+
     # Layer 11: Contact diversion, anti-false-positive, phone, wallets, custom regex
     def test_layer11_contact_and_anti_false_positive(self) -> None:
         # Must NOT false-positive on normal search query without digits

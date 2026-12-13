@@ -255,7 +255,8 @@ class Detector:
                     )
 
         # Layer 10: Forbidden keywords (built-in + group custom) on compact_text
-        if compacted:
+        use_builtin_kw = int(settings.get("builtin_keywords", 1))
+        if use_builtin_kw and compacted:
             for kw in BUILTIN_KEYWORDS:
                 if kw in compacted:
                     return DetectionResult(
@@ -388,14 +389,15 @@ class Detector:
                         detail=m.group(0),
                     )
                 profile_compact = compact_text(profile_raw)
-                for kw in BUILTIN_KEYWORDS:
-                    if kw in profile_compact:
-                        return DetectionResult(
-                            blocked=True,
-                            rule="check_profile",
-                            reason="用户昵称/用户名含违禁词",
-                            detail=kw,
-                        )
+                if use_builtin_kw:
+                    for kw in BUILTIN_KEYWORDS:
+                        if kw in profile_compact:
+                            return DetectionResult(
+                                blocked=True,
+                                rule="check_profile",
+                                reason="用户昵称/用户名含违禁词",
+                                detail=kw,
+                            )
                 for raw_kw in custom_keywords:
                     ckw = compact_text(raw_kw)
                     if ckw and ckw in profile_compact:

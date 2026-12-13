@@ -36,6 +36,8 @@ _RAW_BUILTIN_KEYWORDS: tuple[str, ...] = (
     "短信轰炸", "呼死你", "假钞", "高仿币", "复刻手表", "莆田鞋一手",
 )
 
+RAW_BUILTIN_KEYWORDS: tuple[str, ...] = _RAW_BUILTIN_KEYWORDS
+
 # Pre-compacted so matching against compact_text() is always exact and fast.
 BUILTIN_KEYWORDS: tuple[str, ...] = tuple(
     dict.fromkeys(w for w in (compact_text(k) for k in _RAW_BUILTIN_KEYWORDS) if w)

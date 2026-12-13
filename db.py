@@ -31,6 +31,7 @@ DEFAULT_SETTINGS: dict[str, int | str] = {
     "builtin_phone": 1,
     "builtin_trc20": 1,
     "builtin_erc20": 1,
+    "builtin_keywords": 1,
 }
 
 BOOL_KEYS: frozenset[str] = frozenset(
@@ -48,6 +49,7 @@ BOOL_KEYS: frozenset[str] = frozenset(
         "builtin_phone",
         "builtin_trc20",
         "builtin_erc20",
+        "builtin_keywords",
     }
 )
 
