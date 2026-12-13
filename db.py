@@ -623,6 +623,34 @@ class Database:
             banned_count=int(row["banned_count"]),
         )
 
+    def get_all_stats(self) -> tuple[GroupStats, list[tuple[int, str, GroupStats]]]:
+        """Return (totals, per_group_list sorted by total interceptions desc)."""
+        totals = GroupStats()
+        per_group: list[tuple[int, str, GroupStats]] = []
+        rows = self._conn.execute(
+            """
+            SELECT g.chat_id, g.title,
+                   COALESCE(s.deleted_count, 0) AS deleted_count,
+                   COALESCE(s.muted_count, 0) AS muted_count,
+                   COALESCE(s.banned_count, 0) AS banned_count
+            FROM groups g
+            LEFT JOIN stats s ON g.chat_id = s.chat_id
+            ORDER BY (COALESCE(s.deleted_count, 0) + COALESCE(s.muted_count, 0) + COALESCE(s.banned_count, 0)) DESC,
+                     g.updated_at DESC
+            """
+        ).fetchall()
+        for r in rows:
+            st = GroupStats(
+                deleted_count=int(r["deleted_count"]),
+                muted_count=int(r["muted_count"]),
+                banned_count=int(r["banned_count"]),
+            )
+            totals.deleted_count += st.deleted_count
+            totals.muted_count += st.muted_count
+            totals.banned_count += st.banned_count
+            per_group.append((int(r["chat_id"]), str(r["title"]), st))
+        return totals, per_group
+
     # ── Known Groups Registry ───────────────────────────────────────────
 
     def upsert_group(self, chat_id: int, title: str) -> None:

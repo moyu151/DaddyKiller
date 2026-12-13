@@ -95,16 +95,61 @@ def _build_overview_status_text(
 ) -> str:
     if not groups:
         return "<b>📊 群组状态总览</b>\n\n暂未检测到托管群组。"
-    lines = [f"<b>📊 群组状态总览（共 {len(groups)} 个）</b>\n"]
+    total_del = total_mute = total_perm = 0
+    lines: list[str] = []
     for chat_id, title in groups[:20]:
         s = db.get_settings(chat_id)
         st = db.get_stats(chat_id)
+        total_del += st.deleted_count
+        total_mute += st.muted_count
+        total_perm += st.banned_count
         icon = "✅" if int(s["enabled"]) else "⏸"
         lines.append(
             f"{icon} <b>{html.escape(title)}</b>\n"
-            f"   删帖 {st.deleted_count} · 禁言 {st.muted_count} · 封禁 {st.banned_count}"
+            f"   删帖 {st.deleted_count} · 禁言 {st.muted_count} · 永久禁言 {st.banned_count}"
         )
-    return "\n".join(lines)
+    header = (
+        f"<b>📊 群组状态总览（共 {len(groups)} 个）</b>\n"
+        f"汇总：删帖 {total_del} · 禁言 {total_mute} · 永久禁言 {total_perm}\n"
+    )
+    return header + "\n".join(lines)
+
+
+def _build_global_stats_view(db: Database) -> tuple[str, InlineKeyboardMarkup]:
+    totals, per_group = db.get_all_stats()
+    kw_count = len(db.get_keywords(0))
+    dk_count = len(db.get_delete_keywords(0))
+    re_count = len(db.get_regexes(0))
+    wl_count = len(db.get_whitelist_users(0)) + len(db.get_whitelist_usernames(0))
+    gmute_count = len(db.get_global_muted_users())
+
+    lines = [
+        "<b>📊 全局拦截统计</b>\n",
+        f"• 托管群组：<b>{len(per_group)}</b> 个",
+        f"• 累计删帖：<b>{totals.deleted_count}</b> 次",
+        f"• 累计禁言：<b>{totals.muted_count}</b> 次",
+        f"• 累计永久禁言：<b>{totals.banned_count}</b> 次",
+        "",
+        f"• 全局规则：违禁词 {kw_count} · 删除词 {dk_count} · 正则 {re_count}",
+        f"• 全局名单：白名单 {wl_count} · 全局禁言 {gmute_count} 人",
+    ]
+
+    if per_group:
+        lines.append("\n<b>各群明细（按拦截量排序）：</b>")
+        for idx, (_cid, title, st) in enumerate(per_group[:15], 1):
+            lines.append(
+                f"{idx}. <b>{html.escape(title)}</b> — 删 {st.deleted_count} / 禁 {st.muted_count} / 永久 {st.banned_count}"
+            )
+
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🔄 刷新统计", callback_data="dk:gstats"),
+                InlineKeyboardButton(text="🔙 返回全局设置", callback_data="dk:global"),
+            ]
+        ]
+    )
+    return "\n".join(lines), kb
 
 
 @dataclass(slots=True)
@@ -253,8 +298,13 @@ def _build_global_view(
                     text=f"👑 全局管理员 ({admin_count})", callback_data="dk:gadmins:0"
                 ),
                 InlineKeyboardButton(
-                    text="📤 同步默认配置", callback_data="dk:gsync_ask"
+                    text="📊 全局统计", callback_data="dk:gstats"
                 ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="📤 同步默认配置到所有群", callback_data="dk:gsync_ask"
+                )
             ],
             [InlineKeyboardButton(text="🔙 返回群列表", callback_data="dk:groups")],
         ]
@@ -1047,6 +1097,15 @@ def create_panel_router(
                 return
             pending_inputs.pop(user.id, None)
             text, kb = _build_global_view(config, db)
+            await _safe_edit(callback, text, kb)
+            await callback.answer()
+            return
+
+        if action == "gstats":
+            if not _is_global_admin(config, db, user.id):
+                await callback.answer("❌ 仅全局管理员可操作", show_alert=True)
+                return
+            text, kb = _build_global_stats_view(db)
             await _safe_edit(callback, text, kb)
             await callback.answer()
             return

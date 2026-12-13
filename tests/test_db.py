@@ -95,6 +95,15 @@ class TestDatabase(unittest.TestCase):
         self.assertEqual(st.muted_count, 1)
         self.assertEqual(st.banned_count, 1)
 
+        self.db.upsert_group(chat_id, "统计群A")
+        self.db.upsert_group(-100888, "统计群B")
+        self.db.record_stat(-100888, deleted=3, muted=2)
+        totals, per_group = self.db.get_all_stats()
+        self.assertEqual(totals.deleted_count, 5)
+        self.assertEqual(totals.muted_count, 3)
+        self.assertEqual(totals.banned_count, 1)
+        self.assertEqual(per_group[0][0], -100888)
+
     def test_groups_registry(self) -> None:
         self.db.upsert_group(-100111, "测试搜索群")
         self.assertEqual(self.db.get_group_title(-100111), "测试搜索群")
