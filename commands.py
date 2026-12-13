@@ -58,11 +58,11 @@ async def _is_authorized(
     user = message.from_user
     if user is None:
         return False
-    if user.id in config.super_admins or user.id in db.get_bot_admins(0):
-        return True
-    if user.id in db.get_bot_admins(message.chat.id):
-        return True
-    return await admin_cache.is_admin(bot, message.chat.id, user.id)
+    return (
+        user.id in config.super_admins
+        or user.id in db.get_bot_admins(0)
+        or user.id in db.get_bot_admins(message.chat.id)
+    )
 
 
 def _extract_target_from_command(
@@ -96,8 +96,27 @@ def create_commands_router(
     router = Router(name="group_shortcuts")
 
     @router.my_chat_member(ChatMemberUpdatedFilter(member_status_changed=JOIN_TRANSITION))
-    async def on_bot_joined(event: ChatMemberUpdated) -> None:
+    async def on_bot_joined(event: ChatMemberUpdated, bot: Bot) -> None:
         if event.chat.type in ("group", "supergroup"):
+            actor_id = event.from_user.id if event.from_user else 0
+            is_global = (
+                actor_id in config.super_admins
+                or actor_id in db.get_bot_admins(0)
+            )
+            if not is_global:
+                logger.warning(
+                    "Unauthorized user %s added bot to chat %s (%s); leaving.",
+                    actor_id,
+                    event.chat.id,
+                    event.chat.title,
+                )
+                db.remove_group(event.chat.id)
+                admin_cache.invalidate(event.chat.id)
+                try:
+                    await bot.leave_chat(event.chat.id)
+                except TelegramAPIError:
+                    pass
+                return
             db.upsert_group(event.chat.id, event.chat.title or "")
             admin_cache.invalidate(event.chat.id)
 

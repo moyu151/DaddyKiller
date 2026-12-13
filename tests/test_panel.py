@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from admin_cache import AdminCache
 from config import Config
 from db import Database
 from panel import (
@@ -23,6 +24,8 @@ from panel import (
     _build_switches_view,
     _build_whitelist_view,
     _build_words_view,
+    _can_manage,
+    _is_any_listed_admin,
 )
 
 
@@ -87,6 +90,31 @@ class TestPanelViews(unittest.TestCase):
         self.assertEqual(len(BOTTOM_KEYBOARD.keyboard), 2)
         overview = _build_overview_status_text(self.db, [(self.chat_id, "中文搜索测试群")])
         self.assertIn("中文搜索测试群", overview)
+
+    def test_private_access_restricted_to_listed_admins(self) -> None:
+        import asyncio
+
+        cfg = Config(bot_token="123:test", super_admins=frozenset({111222}))
+        self.db.add_bot_admin(0, 333444)
+        self.db.add_bot_admin(self.chat_id, 555666)
+        ac = AdminCache()
+
+        # Super admin & global admin & group-listed admin are allowed; stranger is denied
+        self.assertTrue(_is_any_listed_admin(cfg, self.db, 111222))
+        self.assertTrue(_is_any_listed_admin(cfg, self.db, 333444))
+        self.assertTrue(_is_any_listed_admin(cfg, self.db, 555666))
+        self.assertFalse(_is_any_listed_admin(cfg, self.db, 999999))
+
+        async def _check():
+            ok_group = await _can_manage(None, cfg, self.db, ac, self.chat_id, 555666)
+            no_other_group = await _can_manage(None, cfg, self.db, ac, -100999, 555666)
+            no_stranger = await _can_manage(None, cfg, self.db, ac, self.chat_id, 999999)
+            return ok_group, no_other_group, no_stranger
+
+        ok_group, no_other_group, no_stranger = asyncio.run(_check())
+        self.assertTrue(ok_group)
+        self.assertFalse(no_other_group)
+        self.assertFalse(no_stranger)
 
 
 if __name__ == "__main__":

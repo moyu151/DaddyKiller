@@ -17,6 +17,7 @@ from aiogram.types import (
     KeyboardButton,
     Message,
     ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
 )
 
 from admin_cache import AdminCache
@@ -111,6 +112,13 @@ def _is_global_admin(config: Config, db: Database, user_id: int) -> bool:
     return user_id in config.super_admins or user_id in db.get_bot_admins(0)
 
 
+def _is_any_listed_admin(config: Config, db: Database, user_id: int) -> bool:
+    return (
+        user_id in config.super_admins
+        or user_id in db.get_all_bot_admin_user_ids()
+    )
+
+
 async def _can_manage(
     bot: Bot,
     config: Config,
@@ -123,9 +131,7 @@ async def _can_manage(
         return True
     if chat_id == 0:
         return False
-    if user_id in db.get_bot_admins(chat_id):
-        return True
-    return await admin_cache.is_admin(bot, chat_id, user_id)
+    return user_id in db.get_bot_admins(chat_id)
 
 
 async def _managed_groups_for_user(
@@ -138,13 +144,11 @@ async def _managed_groups_for_user(
     all_groups = db.get_groups()
     if _is_global_admin(config, db, user_id):
         return all_groups
-    managed: list[tuple[int, str]] = []
-    for chat_id, title in all_groups:
-        if user_id in db.get_bot_admins(chat_id) or await admin_cache.is_admin(
-            bot, chat_id, user_id
-        ):
-            managed.append((chat_id, title))
-    return managed
+    return [
+        (chat_id, title)
+        for chat_id, title in all_groups
+        if user_id in db.get_bot_admins(chat_id)
+    ]
 
 
 def _build_groups_view(
@@ -797,6 +801,13 @@ def create_panel_router(
             return
         pending_inputs.pop(user.id, None)
 
+        if not _is_any_listed_admin(config, db, user.id):
+            await message.answer(
+                "⛔ 本机器人为私有部署，仅限管理员名单用户使用。",
+                reply_markup=ReplyKeyboardRemove(),
+            )
+            return
+
         arg = (command.args or "").strip()
         if arg.startswith("g_"):
             try:
@@ -841,8 +852,15 @@ def create_panel_router(
     @router.message(F.chat.type == "private", Command("help"))
     async def pm_help(message: Message) -> None:
         user = message.from_user
-        if user is not None:
-            pending_inputs.pop(user.id, None)
+        if user is None:
+            return
+        pending_inputs.pop(user.id, None)
+        if not _is_any_listed_admin(config, db, user.id):
+            await message.answer(
+                "⛔ 本机器人为私有部署，仅限管理员名单用户使用。",
+                reply_markup=ReplyKeyboardRemove(),
+            )
+            return
         await message.answer(
             _PRIVATE_HELP_TEXT,
             reply_markup=BOTTOM_KEYBOARD,
@@ -852,6 +870,9 @@ def create_panel_router(
     @router.callback_query(F.data.startswith("dk:"))
     async def on_panel_callback(callback: CallbackQuery, bot: Bot) -> None:
         user = callback.from_user
+        if not _is_any_listed_admin(config, db, user.id):
+            await callback.answer("⛔ 仅限管理员名单用户使用", show_alert=True)
+            return
         data = callback.data or ""
         parts = data.split(":")
         action = parts[1] if len(parts) > 1 else ""
@@ -1161,6 +1182,13 @@ def create_panel_router(
     async def pm_text_input(message: Message, bot: Bot) -> None:
         user = message.from_user
         if user is None:
+            return
+        if not _is_any_listed_admin(config, db, user.id):
+            pending_inputs.pop(user.id, None)
+            await message.answer(
+                "⛔ 本机器人为私有部署，仅限管理员名单用户使用。",
+                reply_markup=ReplyKeyboardRemove(),
+            )
             return
 
         raw_btn = (message.text or "").strip()
