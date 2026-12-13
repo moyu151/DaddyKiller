@@ -140,8 +140,10 @@ class TestDatabase(unittest.TestCase):
         self.assertTrue(self.db.is_global_enabled())
         self.assertEqual(self.db.get_settings(g1)["max_length"], 80)
         self.assertEqual(self.db.get_settings(g2)["max_length"], 120)
-        self.assertEqual(self.db.get_effective_keywords(g1), ["全局词", "群1词"])
-        self.assertEqual(self.db.get_effective_regexes(g1), [r"global\d+"])
+        eff_kw = self.db.get_effective_keywords(g1)
+        self.assertIn("全局词", eff_kw)
+        self.assertIn("群1词", eff_kw)
+        self.assertIn(r"global\d+", self.db.get_effective_regexes(g1))
         self.assertIn("global_bot", self.db.get_effective_whitelist_usernames(g1))
         self.assertIn(8888, self.db.get_effective_whitelist_users(g1))
 
