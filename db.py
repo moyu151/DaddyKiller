@@ -191,6 +191,12 @@ class Database:
                 key   TEXT PRIMARY KEY,
                 value TEXT NOT NULL DEFAULT ''
             );
+
+            CREATE TABLE IF NOT EXISTS bot_admins (
+                chat_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                PRIMARY KEY (chat_id, user_id)
+            );
             """
         )
         self._conn.commit()
@@ -479,3 +485,34 @@ class Database:
             (key, value),
         )
         self._conn.commit()
+
+    # ── Bot Admins (chat_id=0 for global, chat_id!=0 for per-group) ────
+
+    def add_bot_admin(self, chat_id: int, user_id: int) -> bool:
+        cur = self._conn.execute(
+            "INSERT OR IGNORE INTO bot_admins (chat_id, user_id) VALUES (?, ?)",
+            (chat_id, user_id),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def remove_bot_admin(self, chat_id: int, user_id: int) -> bool:
+        cur = self._conn.execute(
+            "DELETE FROM bot_admins WHERE chat_id = ? AND user_id = ?",
+            (chat_id, user_id),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def get_bot_admins(self, chat_id: int) -> set[int]:
+        rows = self._conn.execute(
+            "SELECT user_id FROM bot_admins WHERE chat_id = ?",
+            (chat_id,),
+        ).fetchall()
+        return {int(r["user_id"]) for r in rows}
+
+    def get_all_bot_admin_user_ids(self) -> set[int]:
+        rows = self._conn.execute(
+            "SELECT DISTINCT user_id FROM bot_admins"
+        ).fetchall()
+        return {int(r["user_id"]) for r in rows}

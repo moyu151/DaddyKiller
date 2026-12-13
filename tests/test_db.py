@@ -109,6 +109,16 @@ class TestDatabase(unittest.TestCase):
         self.db.set_meta("last_commit_sha", "abc1234")
         self.assertEqual(self.db.get_meta("last_commit_sha"), "abc1234")
 
+    def test_bot_admins_global_and_group(self) -> None:
+        self.assertTrue(self.db.add_bot_admin(0, 9001))
+        self.assertTrue(self.db.add_bot_admin(-100555, 9002))
+        self.assertEqual(self.db.get_bot_admins(0), {9001})
+        self.assertEqual(self.db.get_bot_admins(-100555), {9002})
+        self.assertEqual(self.db.get_all_bot_admin_user_ids(), {9001, 9002})
+
+        self.assertTrue(self.db.remove_bot_admin(-100555, 9002))
+        self.assertEqual(self.db.get_bot_admins(-100555), set())
+
 
 if __name__ == "__main__":
     unittest.main()

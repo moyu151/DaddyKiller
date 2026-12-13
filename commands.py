@@ -50,6 +50,7 @@ async def _is_authorized(
     message: Message,
     bot: Bot,
     config: Config,
+    db: Database,
     admin_cache: AdminCache,
 ) -> bool:
     if message.sender_chat and message.sender_chat.id == message.chat.id:
@@ -57,7 +58,9 @@ async def _is_authorized(
     user = message.from_user
     if user is None:
         return False
-    if user.id in config.super_admins:
+    if user.id in config.super_admins or user.id in db.get_bot_admins(0):
+        return True
+    if user.id in db.get_bot_admins(message.chat.id):
         return True
     return await admin_cache.is_admin(bot, message.chat.id, user.id)
 
@@ -107,18 +110,21 @@ def create_commands_router(
     # All group commands below apply only to group/supergroup
     group_filter = F.chat.type.in_({"group", "supergroup"})
 
+    async def _auth(message: Message, bot: Bot) -> bool:
+        return await _is_authorized(message, bot, config, db, admin_cache)
+
     @router.message(group_filter, Command("start", "help", "panel", "settings", "set", "addword", "delword", "words", "addregex", "delregex", "regexes"))
     async def cmd_open_panel(message: Message, bot: Bot) -> None:
-        if not await _is_authorized(message, bot, config, admin_cache):
+        if not await _auth(message, bot):
             return
         db.upsert_group(message.chat.id, message.chat.title or "")
         kb = await _panel_button_markup(bot, message.chat.id)
         await message.reply(
-            "⚙️ 所有配置（开关 / 阈值 / 词库 / 正则 / 白名单）均在<b>机器人私聊面板</b>操作。\n\n"
+            "⚙️ 所有配置（开关 / 阈值 / 词库 / 正则 / 白名单 / 管理员）均在<b>机器人私聊面板</b>操作。\n\n"
             "<b>群内快捷命令</b>：\n"
             "• <code>/status</code> — 查看群状态\n"
-            "• <code>/wl [id|@用户名]</code> — 快捷加白（支持回复）\n"
-            "• <code>/unwl [id|@用户名]</code> — 移出白名单\n"
+            "• <code>/wl [id|@用户名]</code> · <code>/unwl</code> — 快捷白名单\n"
+            "• <code>/addadmin [id]</code> · <code>/deladmin [id]</code> — 快捷管理本群机器人管理员\n"
             "• <code>/del</code> · <code>/mute [分]</code> · <code>/ban</code> — 回复消息快捷处置\n"
             "• <code>/test &lt;文本&gt;</code> — 快速测试拦截",
             reply_markup=kb,
@@ -127,7 +133,7 @@ def create_commands_router(
 
     @router.message(group_filter, Command("status"))
     async def cmd_status(message: Message, bot: Bot) -> None:
-        if not await _is_authorized(message, bot, config, admin_cache):
+        if not await _auth(message, bot):
             return
         chat_id = message.chat.id
         db.upsert_group(chat_id, message.chat.title or "")
@@ -146,7 +152,7 @@ def create_commands_router(
 
     @router.message(group_filter, Command("wl", "whitelist"))
     async def cmd_wl(message: Message, command: CommandObject, bot: Bot) -> None:
-        if not await _is_authorized(message, bot, config, admin_cache):
+        if not await _auth(message, bot):
             return
         db.upsert_group(message.chat.id, message.chat.title or "")
         kind, target = _extract_target_from_command(message, command.args or "")
@@ -172,7 +178,7 @@ def create_commands_router(
 
     @router.message(group_filter, Command("unwl", "unwhitelist"))
     async def cmd_unwl(message: Message, command: CommandObject, bot: Bot) -> None:
-        if not await _is_authorized(message, bot, config, admin_cache):
+        if not await _auth(message, bot):
             return
         db.upsert_group(message.chat.id, message.chat.title or "")
         kind, target = _extract_target_from_command(message, command.args or "")
@@ -198,9 +204,47 @@ def create_commands_router(
                 parse_mode="HTML",
             )
 
+    @router.message(group_filter, Command("addadmin"))
+    async def cmd_addadmin(message: Message, command: CommandObject, bot: Bot) -> None:
+        if not await _auth(message, bot):
+            return
+        db.upsert_group(message.chat.id, message.chat.title or "")
+        kind, target = _extract_target_from_command(message, command.args or "")
+        if kind == "user_id" and isinstance(target, int):
+            db.add_bot_admin(message.chat.id, target)
+            db.add_panel_user(target)
+            await message.reply(
+                f"✅ 已授权用户 ID <code>{target}</code> 为本群机器人管理员。",
+                parse_mode="HTML",
+            )
+        else:
+            await message.reply(
+                "用法：回复某人消息发送 <code>/addadmin</code>，或 <code>/addadmin 用户数字ID</code>",
+                parse_mode="HTML",
+            )
+
+    @router.message(group_filter, Command("deladmin"))
+    async def cmd_deladmin(message: Message, command: CommandObject, bot: Bot) -> None:
+        if not await _auth(message, bot):
+            return
+        kind, target = _extract_target_from_command(message, command.args or "")
+        if kind == "user_id" and isinstance(target, int):
+            ok = db.remove_bot_admin(message.chat.id, target)
+            msg = (
+                f"✅ 已移除本群机器人管理员 <code>{target}</code>。"
+                if ok
+                else f"⚠️ 用户 ID <code>{target}</code> 不在授权管理员列表中。"
+            )
+            await message.reply(msg, parse_mode="HTML")
+        else:
+            await message.reply(
+                "用法：回复某人消息发送 <code>/deladmin</code>，或 <code>/deladmin 用户数字ID</code>",
+                parse_mode="HTML",
+            )
+
     @router.message(group_filter, Command("del"))
     async def cmd_del(message: Message, bot: Bot) -> None:
-        if not await _is_authorized(message, bot, config, admin_cache):
+        if not await _auth(message, bot):
             return
         reply = message.reply_to_message
         if not reply:
@@ -214,7 +258,7 @@ def create_commands_router(
 
     @router.message(group_filter, Command("mute"))
     async def cmd_mute(message: Message, command: CommandObject, bot: Bot) -> None:
-        if not await _is_authorized(message, bot, config, admin_cache):
+        if not await _auth(message, bot):
             return
         reply = message.reply_to_message
         if not reply or not reply.from_user:
@@ -249,7 +293,7 @@ def create_commands_router(
 
     @router.message(group_filter, Command("ban"))
     async def cmd_ban(message: Message, bot: Bot) -> None:
-        if not await _is_authorized(message, bot, config, admin_cache):
+        if not await _auth(message, bot):
             return
         reply = message.reply_to_message
         if not reply or not reply.from_user:
@@ -273,7 +317,7 @@ def create_commands_router(
 
     @router.message(group_filter, Command("test"))
     async def cmd_test(message: Message, command: CommandObject, bot: Bot) -> None:
-        if not await _is_authorized(message, bot, config, admin_cache):
+        if not await _auth(message, bot):
             return
         sample = (command.args or "").strip()
         if not sample:

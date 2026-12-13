@@ -61,14 +61,23 @@ class PendingInput:
     panel_msg_id: int
 
 
+def _is_global_admin(config: Config, db: Database, user_id: int) -> bool:
+    return user_id in config.super_admins or user_id in db.get_bot_admins(0)
+
+
 async def _can_manage(
     bot: Bot,
     config: Config,
+    db: Database,
     admin_cache: AdminCache,
     chat_id: int,
     user_id: int,
 ) -> bool:
-    if user_id in config.super_admins:
+    if _is_global_admin(config, db, user_id):
+        return True
+    if chat_id == 0:
+        return False
+    if user_id in db.get_bot_admins(chat_id):
         return True
     return await admin_cache.is_admin(bot, chat_id, user_id)
 
@@ -81,28 +90,32 @@ async def _managed_groups_for_user(
     user_id: int,
 ) -> list[tuple[int, str]]:
     all_groups = db.get_groups()
-    if user_id in config.super_admins:
+    if _is_global_admin(config, db, user_id):
         return all_groups
     managed: list[tuple[int, str]] = []
     for chat_id, title in all_groups:
-        if await admin_cache.is_admin(bot, chat_id, user_id):
+        if user_id in db.get_bot_admins(chat_id) or await admin_cache.is_admin(
+            bot, chat_id, user_id
+        ):
             managed.append((chat_id, title))
     return managed
 
 
-def _build_groups_view(groups: list[tuple[int, str]]) -> tuple[str, InlineKeyboardMarkup]:
+def _build_groups_view(
+    groups: list[tuple[int, str]], *, is_global: bool = False
+) -> tuple[str, InlineKeyboardMarkup]:
     if not groups:
         text = (
             "<b>🤖 DaddyKillerBOT 控制面板</b>\n\n"
             "暂未检测到你管理的群组。\n"
             "请先将机器人拉入群组并设为管理员，然后在群里发送任意消息或 <code>/panel</code>。"
         )
-        kb = InlineKeyboardMarkup(
-            inline_keyboard=[
-                [InlineKeyboardButton(text="🔄 重新检测", callback_data="dk:groups")]
-            ]
-        )
-        return text, kb
+        rows = [[InlineKeyboardButton(text="🔄 重新检测", callback_data="dk:groups")]]
+        if is_global:
+            rows.append(
+                [InlineKeyboardButton(text="👑 全局管理员", callback_data="dk:gadmins:0")]
+            )
+        return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
     rows: list[list[InlineKeyboardButton]] = []
     for chat_id, title in groups[:20]:
@@ -114,7 +127,12 @@ def _build_groups_view(groups: list[tuple[int, str]]) -> tuple[str, InlineKeyboa
                 )
             ]
         )
-    rows.append([InlineKeyboardButton(text="🔄 刷新群列表", callback_data="dk:groups")])
+    bottom_row = [InlineKeyboardButton(text="🔄 刷新群列表", callback_data="dk:groups")]
+    if is_global:
+        bottom_row.append(
+            InlineKeyboardButton(text="👑 全局管理员", callback_data="dk:gadmins:0")
+        )
+    rows.append(bottom_row)
     text = (
         "<b>🤖 DaddyKillerBOT 控制面板</b>\n\n"
         f"请选择要管理的群组（共 {len(groups)} 个）："
@@ -128,6 +146,7 @@ def _build_main_view(db: Database, chat_id: int) -> tuple[str, InlineKeyboardMar
     kw_count = len(db.get_keywords(chat_id))
     re_count = len(db.get_regexes(chat_id))
     wl_count = len(db.get_whitelist_users(chat_id)) + len(db.get_whitelist_usernames(chat_id))
+    admin_count = len(db.get_bot_admins(chat_id))
     stats = db.get_stats(chat_id)
 
     enabled_str = "✅ 运行中" if int(s["enabled"]) else "⏸ 已暂停"
@@ -182,15 +201,19 @@ def _build_main_view(db: Database, chat_id: int) -> tuple[str, InlineKeyboardMar
                     callback_data=f"dk:wl:{chat_id}:0",
                 ),
                 InlineKeyboardButton(
-                    text="🔄 刷新",
-                    callback_data=f"dk:main:{chat_id}",
+                    text=f"👮 群管理员 ({admin_count})",
+                    callback_data=f"dk:admins:{chat_id}:0",
                 ),
             ],
             [
                 InlineKeyboardButton(
+                    text="🔄 刷新",
+                    callback_data=f"dk:main:{chat_id}",
+                ),
+                InlineKeyboardButton(
                     text="🔙 切换群组",
                     callback_data="dk:groups",
-                )
+                ),
             ],
         ]
     )
@@ -473,6 +496,116 @@ def _build_whitelist_view(
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def _build_admins_view(
+    db: Database, chat_id: int, page: int
+) -> tuple[str, InlineKeyboardMarkup]:
+    title = html.escape(db.get_group_title(chat_id))
+    admins = sorted(db.get_bot_admins(chat_id))
+    total = len(admins)
+    max_page = max(0, (total - 1) // PAGE_SIZE)
+    page = max(0, min(page, max_page))
+    slice_items = admins[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
+
+    rows: list[list[InlineKeyboardButton]] = []
+    for idx, uid in enumerate(slice_items):
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"🗑 移除管理员 ID: {uid}",
+                    callback_data=f"dk:da:{chat_id}:{idx}:{page}",
+                )
+            ]
+        )
+
+    nav_row: list[InlineKeyboardButton] = []
+    if page > 0:
+        nav_row.append(
+            InlineKeyboardButton(text="⬅️ 上一页", callback_data=f"dk:admins:{chat_id}:{page - 1}")
+        )
+    if page < max_page:
+        nav_row.append(
+            InlineKeyboardButton(text="➡️ 下一页", callback_data=f"dk:admins:{chat_id}:{page + 1}")
+        )
+    if nav_row:
+        rows.append(nav_row)
+
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="➕ 添加群管理员",
+                callback_data=f"dk:ask:{chat_id}:admin",
+            ),
+            InlineKeyboardButton(
+                text="🔙 返回主面板",
+                callback_data=f"dk:main:{chat_id}",
+            ),
+        ]
+    )
+    hint = (
+        "Telegram 群主/群管理员与全局超级管理员自动拥有权限；\n"
+        "以下为额外授权的机器人管理员（点击可移除，发言默认豁免）："
+    )
+    text = (
+        f"<b>👮 群管理员 ({total} 人) — {title}</b>\n"
+        f"{hint}"
+    )
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _build_global_admins_view(
+    config: Config, db: Database, page: int
+) -> tuple[str, InlineKeyboardMarkup]:
+    env_admins = sorted(config.super_admins)
+    dyn_admins = sorted(db.get_bot_admins(0))
+    total = len(dyn_admins)
+    max_page = max(0, (total - 1) // PAGE_SIZE)
+    page = max(0, min(page, max_page))
+    slice_items = dyn_admins[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
+
+    rows: list[list[InlineKeyboardButton]] = []
+    for idx, uid in enumerate(slice_items):
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"🗑 移除全局管理员 ID: {uid}",
+                    callback_data=f"dk:dga:0:{idx}:{page}",
+                )
+            ]
+        )
+
+    nav_row: list[InlineKeyboardButton] = []
+    if page > 0:
+        nav_row.append(
+            InlineKeyboardButton(text="⬅️ 上一页", callback_data=f"dk:gadmins:{page - 1}")
+        )
+    if page < max_page:
+        nav_row.append(
+            InlineKeyboardButton(text="➡️ 下一页", callback_data=f"dk:gadmins:{page + 1}")
+        )
+    if nav_row:
+        rows.append(nav_row)
+
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="➕ 添加全局管理员",
+                callback_data="dk:ask:0:gadmin",
+            ),
+            InlineKeyboardButton(
+                text="🔙 返回群列表",
+                callback_data="dk:groups",
+            ),
+        ]
+    )
+    env_str = ", ".join(f"<code>{u}</code>" for u in env_admins) if env_admins else "无"
+    text = (
+        f"<b>👑 全局管理员管理</b>\n\n"
+        f"• <code>.env</code> 超级管理员（只读）：{env_str}\n"
+        f"• 动态全局管理员（{total} 人，点击可移除）："
+    )
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 async def _safe_edit(
     callback: CallbackQuery,
     text: str,
@@ -510,7 +643,7 @@ def create_panel_router(
             except ValueError:
                 target_chat_id = 0
             if target_chat_id and await _can_manage(
-                bot, config, admin_cache, target_chat_id, user.id
+                bot, config, db, admin_cache, target_chat_id, user.id
             ):
                 db.add_panel_user(user.id)
                 text, kb = _build_main_view(db, target_chat_id)
@@ -521,14 +654,15 @@ def create_panel_router(
                 return
 
         groups = await _managed_groups_for_user(bot, config, db, admin_cache, user.id)
-        if user.id in config.super_admins or groups:
+        is_global = _is_global_admin(config, db, user.id)
+        if is_global or groups:
             db.add_panel_user(user.id)
-        if len(groups) == 1:
+        if len(groups) == 1 and not is_global:
             text, kb = _build_main_view(db, groups[0][0])
             await message.answer(text, reply_markup=kb, parse_mode="HTML")
             return
 
-        text, kb = _build_groups_view(groups)
+        text, kb = _build_groups_view(groups, is_global=is_global)
         await message.answer(text, reply_markup=kb, parse_mode="HTML")
 
     @router.callback_query(F.data.startswith("dk:"))
@@ -541,7 +675,19 @@ def create_panel_router(
         if action == "groups":
             pending_inputs.pop(user.id, None)
             groups = await _managed_groups_for_user(bot, config, db, admin_cache, user.id)
-            text, kb = _build_groups_view(groups)
+            text, kb = _build_groups_view(
+                groups, is_global=_is_global_admin(config, db, user.id)
+            )
+            await _safe_edit(callback, text, kb)
+            await callback.answer()
+            return
+
+        if action == "gadmins":
+            if not _is_global_admin(config, db, user.id):
+                await callback.answer("❌ 仅全局管理员可操作", show_alert=True)
+                return
+            page = int(parts[2]) if len(parts) >= 3 else 0
+            text, kb = _build_global_admins_view(config, db, page)
             await _safe_edit(callback, text, kb)
             await callback.answer()
             return
@@ -556,7 +702,7 @@ def create_panel_router(
             await callback.answer("无效群组", show_alert=True)
             return
 
-        if not await _can_manage(bot, config, admin_cache, chat_id, user.id):
+        if not await _can_manage(bot, config, db, admin_cache, chat_id, user.id):
             await callback.answer("❌ 你不是该群管理员", show_alert=True)
             return
 
@@ -703,6 +849,42 @@ def create_panel_router(
             await _safe_edit(callback, text, kb)
             return
 
+        if action == "admins":
+            page = int(parts[3]) if len(parts) >= 4 else 0
+            text, kb = _build_admins_view(db, chat_id, page)
+            await _safe_edit(callback, text, kb)
+            await callback.answer()
+            return
+
+        if action == "da" and len(parts) >= 5:
+            idx, page = int(parts[3]), int(parts[4])
+            admins = sorted(db.get_bot_admins(chat_id))
+            abs_idx = page * PAGE_SIZE + idx
+            if 0 <= abs_idx < len(admins):
+                db.remove_bot_admin(chat_id, admins[abs_idx])
+                await callback.answer(f"已移除管理员 {admins[abs_idx]}")
+            else:
+                await callback.answer()
+            text, kb = _build_admins_view(db, chat_id, page)
+            await _safe_edit(callback, text, kb)
+            return
+
+        if action == "dga" and len(parts) >= 5:
+            if not _is_global_admin(config, db, user.id):
+                await callback.answer("❌ 仅全局管理员可操作", show_alert=True)
+                return
+            idx, page = int(parts[3]), int(parts[4])
+            admins = sorted(db.get_bot_admins(0))
+            abs_idx = page * PAGE_SIZE + idx
+            if 0 <= abs_idx < len(admins):
+                db.remove_bot_admin(0, admins[abs_idx])
+                await callback.answer(f"已移除全局管理员 {admins[abs_idx]}")
+            else:
+                await callback.answer()
+            text, kb = _build_global_admins_view(config, db, page)
+            await _safe_edit(callback, text, kb)
+            return
+
         if action == "ask" and len(parts) >= 4:
             mode = ":".join(parts[3:])
             msg_id = callback.message.message_id if isinstance(callback.message, Message) else 0
@@ -717,6 +899,14 @@ def create_panel_router(
                     f"<b>➕ 添加白名单 — {title}</b>\n\n"
                     "请发送 <code>@username</code>、用户数字 ID，或直接转发该用户的消息："
                 ),
+                "admin": (
+                    f"<b>➕ 添加群管理员 — {title}</b>\n\n"
+                    "请发送目标用户的<b>数字 ID</b>，或直接<b>转发该用户的消息</b>："
+                ),
+                "gadmin": (
+                    "<b>➕ 添加全局管理员</b>\n\n"
+                    "请发送目标用户的<b>数字 ID</b>，或直接<b>转发该用户的消息</b>："
+                ),
                 "test": (
                     f"<b>🧪 离线模拟测试 — {title}</b>\n\n"
                     "请直接发送待检测文本（可连续发送多条测试，不会计入防刷屏）："
@@ -727,6 +917,12 @@ def create_panel_router(
                 label = _NUM_META.get(key, (key,))[0]
                 prompt_text = f"<b>✏️ 自定义 {label} — {title}</b>\n\n请直接发送一个整数："
                 back_cb = f"dk:num:{chat_id}:{key}"
+            elif mode == "gadmin":
+                prompt_text = prompts["gadmin"]
+                back_cb = "dk:gadmins:0"
+            elif mode == "admin":
+                prompt_text = prompts["admin"]
+                back_cb = f"dk:admins:{chat_id}:0"
             else:
                 prompt_text = prompts.get(mode, "请输入内容：")
                 back_cb = f"dk:main:{chat_id}"
@@ -751,12 +947,14 @@ def create_panel_router(
         pending = pending_inputs.get(user.id)
         if pending is None:
             groups = await _managed_groups_for_user(bot, config, db, admin_cache, user.id)
-            text, kb = _build_groups_view(groups)
+            text, kb = _build_groups_view(
+                groups, is_global=_is_global_admin(config, db, user.id)
+            )
             await message.answer(text, reply_markup=kb, parse_mode="HTML")
             return
 
         chat_id = pending.chat_id
-        if not await _can_manage(bot, config, admin_cache, chat_id, user.id):
+        if not await _can_manage(bot, config, db, admin_cache, chat_id, user.id):
             pending_inputs.pop(user.id, None)
             await message.answer("❌ 你已不再是该群管理员。")
             return
@@ -885,6 +1083,42 @@ def create_panel_router(
                 reply_markup=kb,
                 parse_mode="HTML",
             )
+            return
+
+        if mode in ("admin", "gadmin"):
+            target_uid: int | None = None
+            fwd = message.forward_origin
+            if fwd and getattr(fwd, "sender_user", None):
+                target_uid = fwd.sender_user.id
+            elif raw.isdigit():
+                target_uid = int(raw)
+
+            if target_uid is None:
+                await message.answer(
+                    "❌ 未识别到用户 ID，请发送数字 ID 或直接转发该用户的消息：",
+                    parse_mode="HTML",
+                )
+                return
+
+            target_chat = 0 if mode == "gadmin" else chat_id
+            db.add_bot_admin(target_chat, target_uid)
+            db.add_panel_user(target_uid)
+            pending_inputs.pop(user.id, None)
+
+            if mode == "gadmin":
+                text, kb = _build_global_admins_view(config, db, 0)
+                await message.answer(
+                    f"✅ 已添加全局管理员 <code>{target_uid}</code>。\n\n{text}",
+                    reply_markup=kb,
+                    parse_mode="HTML",
+                )
+            else:
+                text, kb = _build_admins_view(db, chat_id, 0)
+                await message.answer(
+                    f"✅ 已添加群管理员 <code>{target_uid}</code>。\n\n{text}",
+                    reply_markup=kb,
+                    parse_mode="HTML",
+                )
             return
 
         if mode.startswith("num:"):

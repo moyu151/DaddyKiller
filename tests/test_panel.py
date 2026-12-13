@@ -4,10 +4,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from config import Config
 from db import Database
 from panel import (
     _BOOL_LABELS,
     _NUM_META,
+    _build_admins_view,
+    _build_global_admins_view,
     _build_groups_view,
     _build_limits_view,
     _build_main_view,
@@ -45,16 +48,21 @@ class TestPanelViews(unittest.TestCase):
         self.db.add_regex(self.chat_id, r"(?:vx|wx)\s*[:：]\s*[a-z0-9_]{5,20}")
         self.db.add_whitelist_user(self.chat_id, 123456789)
         self.db.add_whitelist_username(self.chat_id, "@my_search_bot")
+        self.db.add_bot_admin(0, 555666)
+        self.db.add_bot_admin(self.chat_id, 777888)
+        cfg = Config(bot_token="123:test", super_admins=frozenset({111222}))
 
         for text, kb in (
-            _build_groups_view([]),
-            _build_groups_view([(self.chat_id, "中文搜索测试群")]),
+            _build_groups_view([], is_global=True),
+            _build_groups_view([(self.chat_id, "中文搜索测试群")], is_global=True),
             _build_main_view(self.db, self.chat_id),
             _build_switches_view(self.db, self.chat_id),
             _build_limits_view(self.db, self.chat_id),
             _build_words_view(self.db, self.chat_id, 0),
             _build_regexes_view(self.db, self.chat_id, 0),
             _build_whitelist_view(self.db, self.chat_id, 0),
+            _build_admins_view(self.db, self.chat_id, 0),
+            _build_global_admins_view(cfg, self.db, 0),
         ):
             self.assertTrue(text)
             self._assert_callbacks_valid(kb)

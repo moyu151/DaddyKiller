@@ -63,8 +63,12 @@ async def _notify_admins_on_startup(
     db: Database,
     logger: logging.Logger,
 ) -> None:
-    """Send a restart/update notification to SUPER_ADMINS and known panel admins."""
-    recipients = set(config_super_admins) | db.get_panel_users()
+    """Send a restart/update notification to SUPER_ADMINS, bot admins, and panel admins."""
+    recipients = (
+        set(config_super_admins)
+        | db.get_all_bot_admin_user_ids()
+        | db.get_panel_users()
+    )
     if not recipients:
         return
 

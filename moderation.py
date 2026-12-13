@@ -145,8 +145,12 @@ def create_moderation_router(
         if user is None:
             return False
 
-        # 1. SUPER_ADMINS
-        if user.id in config.super_admins:
+        # 1. SUPER_ADMINS & dynamic bot admins (global + per-group)
+        if (
+            user.id in config.super_admins
+            or user.id in db.get_bot_admins(0)
+            or user.id in db.get_bot_admins(chat_id)
+        ):
             return True
 
         # 2. Group whitelist_users
