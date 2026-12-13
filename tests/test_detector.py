@@ -228,6 +228,26 @@ class TestDetector(unittest.TestCase):
         )
         self.assertTrue(res_kw.blocked)
         self.assertEqual(res_kw.rule, "check_profile")
+        self.assertTrue(res_kw.delete_only)
+
+    def test_delete_only_flag_separation(self) -> None:
+        # Switch rules -> delete_only=True
+        self.assertTrue(
+            self.detector.check(self._msg("hi", is_forwarded=True), self.settings).delete_only
+        )
+        self.assertTrue(
+            self.detector.check(self._msg("hi", has_media=True), self.settings).delete_only
+        )
+        self.assertTrue(
+            self.detector.check(self._msg("t.me/abc"), self.settings).delete_only
+        )
+        # Keyword / regex rules -> delete_only=False (follow punishment rules)
+        self.assertFalse(
+            self.detector.check(self._msg("同城约炮"), self.settings).delete_only
+        )
+        self.assertFalse(
+            self.detector.check(self._msg("加➕薇✨信：abc_12345"), self.settings).delete_only
+        )
 
     # Normal Chinese search queries should pass cleanly
     def test_normal_search_queries_pass(self) -> None:

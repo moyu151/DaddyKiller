@@ -209,8 +209,19 @@ def create_moderation_router(
 
         action_label = "已删除消息"
 
+        # Switch-based rules (block_links, block_media, etc.) are delete-only: no strikes/mute/ban
+        if result.delete_only:
+            db.record_stat(chat_id, deleted=1)
+            action_label = "已删除消息（仅删帖）"
+            if message.sender_chat and message.sender_chat.id != chat_id:
+                target_display = html.escape(
+                    message.sender_chat.title or str(message.sender_chat.id)
+                )
+            else:
+                user = message.from_user
+                target_display = html.escape(user.full_name) if user else "未知用户"
         # Step 2: Channel sender_chat spoofing -> ban sender chat directly
-        if message.sender_chat and message.sender_chat.id != chat_id:
+        elif message.sender_chat and message.sender_chat.id != chat_id:
             banned_inc = 0
             try:
                 await bot.ban_chat_sender_chat(chat_id, message.sender_chat.id)

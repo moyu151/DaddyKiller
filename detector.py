@@ -64,6 +64,7 @@ class DetectionResult:
     rule: str = ""
     reason: str = ""
     detail: str = ""
+    delete_only: bool = False
 
 
 class FloodTracker:
@@ -143,6 +144,7 @@ class Detector:
                 blocked=True,
                 rule="block_sender_chat",
                 reason="禁止使用频道马甲发言",
+                delete_only=True,
             )
 
         # Layer 3: Forwarded messages
@@ -151,6 +153,7 @@ class Detector:
                 blocked=True,
                 rule="block_forwards",
                 reason="禁止发送转发消息",
+                delete_only=True,
             )
 
         # Layer 4: Inline bot cards (via_bot)
@@ -159,6 +162,7 @@ class Detector:
                 blocked=True,
                 rule="block_via_bot",
                 reason="禁止发送内联机器人卡片",
+                delete_only=True,
             )
 
         # Layer 5: Media restriction
@@ -169,6 +173,7 @@ class Detector:
                 rule="block_media",
                 reason=f"禁止发送媒体文件{media_label}",
                 detail=msg.media_type,
+                delete_only=True,
             )
 
         # Layer 6: Sliding window flood protection (skipped on dry_run / /test)
@@ -202,6 +207,7 @@ class Detector:
                         rule="block_links",
                         reason="禁止发送外部链接或隐藏超链接",
                         detail=ent.url or ent.text or ent.type,
+                        delete_only=True,
                     )
             m = SPACED_TG_LINK_RE.search(normalized)
             if m:
@@ -210,6 +216,7 @@ class Detector:
                     rule="block_links",
                     reason="禁止发送外部链接或电报链接",
                     detail=m.group(0),
+                    delete_only=True,
                 )
 
         # Layer 8: Unauthorized @mentions
@@ -228,6 +235,7 @@ class Detector:
                         rule="block_mentions",
                         reason="禁止提及未授权账号",
                         detail=f"@{uname}",
+                        delete_only=True,
                     )
 
         # Layer 9: Length and line-count limits
@@ -387,6 +395,7 @@ class Detector:
                         rule="check_profile",
                         reason="用户昵称/用户名含广告链接",
                         detail=m.group(0),
+                        delete_only=True,
                     )
                 profile_compact = compact_text(profile_raw)
                 if use_builtin_kw:
@@ -397,6 +406,7 @@ class Detector:
                                 rule="check_profile",
                                 reason="用户昵称/用户名含违禁词",
                                 detail=kw,
+                                delete_only=True,
                             )
                 for raw_kw in custom_keywords:
                     ckw = compact_text(raw_kw)
@@ -406,6 +416,7 @@ class Detector:
                             rule="check_profile",
                             reason="用户昵称/用户名含群违禁词",
                             detail=raw_kw,
+                            delete_only=True,
                         )
 
         return DetectionResult(blocked=False)

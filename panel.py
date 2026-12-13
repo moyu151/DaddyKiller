@@ -221,7 +221,7 @@ def _build_main_view(db: Database, chat_id: int) -> tuple[str, InlineKeyboardMar
                     callback_data=f"dk:togm:{chat_id}",
                 ),
                 InlineKeyboardButton(
-                    text="🛡 拦截开关 (9项)",
+                    text="🗑 拦截删除 (仅删帖)",
                     callback_data=f"dk:sw:{chat_id}",
                 ),
             ],
@@ -285,7 +285,10 @@ def _build_switches_view(db: Database, chat_id: int) -> tuple[str, InlineKeyboar
             ]
         )
     rows.append([InlineKeyboardButton(text="🔙 返回主面板", callback_data=f"dk:main:{chat_id}")])
-    text = f"<b>🛡 拦截开关设置 — {title}</b>\n点击按钮立即切换（实时生效）："
+    text = (
+        f"<b>🗑 拦截删除设置 — {title}</b>\n"
+        "命中以下开关规则<b>仅删除消息</b>，不计入违规也不禁言/封禁（实时生效）："
+    )
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
