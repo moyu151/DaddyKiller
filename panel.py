@@ -24,7 +24,6 @@ from admin_cache import AdminCache
 from config import Config
 from db import Database, validate_setting
 from detector import Detector, EntityInfo, MessageInput
-from rules import BUILTIN_REGEX_DEFS, RAW_BUILTIN_KEYWORDS
 
 PAGE_SIZE = 8
 
@@ -503,14 +502,6 @@ def _build_words_view(
     rows.append(
         [
             InlineKeyboardButton(
-                text="📋 内置违禁词开关与列表",
-                callback_data=f"dk:bwords:{chat_id}:0",
-            )
-        ]
-    )
-    rows.append(
-        [
-            InlineKeyboardButton(
                 text="➕ 添加违禁词",
                 callback_data=f"dk:ask:{chat_id}:word",
             ),
@@ -520,70 +511,13 @@ def _build_words_view(
             ),
         ]
     )
-    hint = "点击词条即可删除。" if words else "暂无自定义违禁词。"
+    if chat_id == 0:
+        hint = "点击词条即可删除（全局词库对所有群生效）。" if words else "暂无全局违禁词。"
+    else:
+        hint = "点击词条即可删除（全局词库在 🌐 全局设置 中管理）。" if words else "暂无本群违禁词。"
     text = (
-        f"<b>🚫 违禁词管理（自定义 {total} 条） — {title}</b>\n"
+        f"<b>🚫 违禁词管理 ({total} 条) — {title}</b>\n"
         f"第 {page + 1}/{max_page + 1} 页 · {hint}"
-    )
-    return text, InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-_BUILTIN_WORDS_PAGE_SIZE = 30
-
-
-def _build_builtin_words_view(
-    db: Database, chat_id: int, page: int
-) -> tuple[str, InlineKeyboardMarkup]:
-    title = html.escape(db.get_group_title(chat_id))
-    s = db.get_settings(chat_id)
-    enabled = bool(int(s.get("builtin_keywords", 1)))
-    icon = "✅" if enabled else "❌"
-
-    total = len(RAW_BUILTIN_KEYWORDS)
-    max_page = max(0, (total - 1) // _BUILTIN_WORDS_PAGE_SIZE)
-    page = max(0, min(page, max_page))
-    slice_items = RAW_BUILTIN_KEYWORDS[
-        page * _BUILTIN_WORDS_PAGE_SIZE : (page + 1) * _BUILTIN_WORDS_PAGE_SIZE
-    ]
-    words_html = "  ".join(f"<code>{html.escape(w)}</code>" for w in slice_items)
-
-    text = (
-        f"<b>📋 内置违禁词库（共 {total} 条） — {title}</b>\n"
-        f"状态：{icon} {'已启用' if enabled else '已关闭'} · 第 {page + 1}/{max_page + 1} 页\n\n"
-        f"{words_html}"
-    )
-
-    rows: list[list[InlineKeyboardButton]] = [
-        [
-            InlineKeyboardButton(
-                text=f"{icon} 内置违禁词库总开关（点此切换）",
-                callback_data=f"dk:togbw:{chat_id}:{page}",
-            )
-        ]
-    ]
-    nav_row: list[InlineKeyboardButton] = []
-    if page > 0:
-        nav_row.append(
-            InlineKeyboardButton(
-                text="⬅️ 上一页", callback_data=f"dk:bwords:{chat_id}:{page - 1}"
-            )
-        )
-    if page < max_page:
-        nav_row.append(
-            InlineKeyboardButton(
-                text="➡️ 下一页", callback_data=f"dk:bwords:{chat_id}:{page + 1}"
-            )
-        )
-    if nav_row:
-        rows.append(nav_row)
-
-    rows.append(
-        [
-            InlineKeyboardButton(
-                text="🔙 返回违禁词管理", callback_data=f"dk:words:{chat_id}:0"
-            ),
-            InlineKeyboardButton(text="🏠 主面板", callback_data=f"dk:main:{chat_id}"),
-        ]
     )
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -624,14 +558,6 @@ def _build_regexes_view(
     rows.append(
         [
             InlineKeyboardButton(
-                text="📋 内置正则开关与列表",
-                callback_data=f"dk:bregex:{chat_id}",
-            )
-        ]
-    )
-    rows.append(
-        [
-            InlineKeyboardButton(
                 text="➕ 添加正则",
                 callback_data=f"dk:ask:{chat_id}:regex",
             ),
@@ -641,47 +567,15 @@ def _build_regexes_view(
             ),
         ]
     )
-    hint = "点击规则即可删除。" if regexes else "暂无自定义正则。"
+    if chat_id == 0:
+        hint = "点击规则即可删除（全局正则对所有群生效）。" if regexes else "暂无全局正则。"
+    else:
+        hint = "点击规则即可删除（全局正则在 🌐 全局设置 中管理）。" if regexes else "暂无本群正则。"
     text = (
-        f"<b>🧩 正则管理（自定义 {total} 条） — {title}</b>\n"
+        f"<b>🧩 正则管理 ({total} 条) — {title}</b>\n"
         f"第 {page + 1}/{max_page + 1} 页 · {hint}"
     )
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def _build_builtin_regexes_view(
-    db: Database, chat_id: int
-) -> tuple[str, InlineKeyboardMarkup]:
-    title = html.escape(db.get_group_title(chat_id))
-    s = db.get_settings(chat_id)
-
-    lines = [f"<b>📋 内置正则清单与开关 — {title}</b>\n"]
-    rows: list[list[InlineKeyboardButton]] = []
-
-    for idx, (key, name, pattern, desc) in enumerate(BUILTIN_REGEX_DEFS, 1):
-        enabled = bool(int(s.get(key, 1)))
-        icon = "✅" if enabled else "❌"
-        lines.append(
-            f"{idx}. {icon} <b>{html.escape(name)}</b>（<code>{html.escape(key)}</code>）\n"
-            f"   {html.escape(desc)}\n"
-            f"   <code>{html.escape(pattern)}</code>"
-        )
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text=f"{icon} {name}",
-                    callback_data=f"dk:togbr:{chat_id}:{key}",
-                )
-            ]
-        )
-
-    rows.append(
-        [
-            InlineKeyboardButton(text="🔙 返回正则管理", callback_data=f"dk:regex:{chat_id}:0"),
-            InlineKeyboardButton(text="🏠 主面板", callback_data=f"dk:main:{chat_id}"),
-        ]
-    )
-    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _whitelist_items(db: Database, chat_id: int) -> list[tuple[str, str]]:
@@ -1144,23 +1038,6 @@ def create_panel_router(
             await callback.answer()
             return
 
-        if action == "bwords":
-            page = int(parts[3]) if len(parts) >= 4 else 0
-            text, kb = _build_builtin_words_view(db, chat_id, page)
-            await _safe_edit(callback, text, kb)
-            await callback.answer()
-            return
-
-        if action == "togbw":
-            page = int(parts[3]) if len(parts) >= 4 else 0
-            s = db.get_settings(chat_id)
-            new_val = 0 if int(s.get("builtin_keywords", 1)) else 1
-            db.set_setting(chat_id, "builtin_keywords", new_val)
-            text, kb = _build_builtin_words_view(db, chat_id, page)
-            await _safe_edit(callback, text, kb)
-            await callback.answer("已开启内置违禁词" if new_val else "已关闭内置违禁词")
-            return
-
         if action == "dw" and len(parts) >= 5:
             idx, page = int(parts[3]), int(parts[4])
             words = db.get_keywords(chat_id)
@@ -1180,24 +1057,6 @@ def create_panel_router(
             await _safe_edit(callback, text, kb)
             await callback.answer()
             return
-
-        if action == "bregex":
-            text, kb = _build_builtin_regexes_view(db, chat_id)
-            await _safe_edit(callback, text, kb)
-            await callback.answer()
-            return
-
-        if action == "togbr" and len(parts) >= 4:
-            key = parts[3]
-            valid_keys = {item[0] for item in BUILTIN_REGEX_DEFS}
-            if key in valid_keys:
-                s = db.get_settings(chat_id)
-                new_val = 0 if int(s.get(key, 1)) else 1
-                db.set_setting(chat_id, key, new_val)
-                text, kb = _build_builtin_regexes_view(db, chat_id)
-                await _safe_edit(callback, text, kb)
-                await callback.answer("已开启" if new_val else "已关闭")
-                return
 
         if action == "dr" and len(parts) >= 5:
             idx, page = int(parts[3]), int(parts[4])

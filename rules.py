@@ -138,3 +138,12 @@ BUILTIN_REGEX_DEFS: tuple[tuple[str, str, str, str], ...] = (
         "0x 开头 40 位十六进制地址",
     ),
 )
+
+DEFAULT_GLOBAL_REGEXES: tuple[str, ...] = (
+    CONTACT_NORMALIZED_RE.pattern,
+    CONTACT_COMPACT_RE.pattern,
+    PHONE_NORMALIZED_RE.pattern,
+    PHONE_DIGITS_RE.pattern,
+    TRC20_WALLET_RE.pattern,
+    ERC20_WALLET_RE.pattern,
+)

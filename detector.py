@@ -10,16 +10,10 @@ from typing import Any, Mapping, Sequence
 
 from cleaner import compact_text, normalize_digits_text, normalize_text
 from rules import (
-    BUILTIN_KEYWORDS,
-    CONTACT_COMPACT_RE,
-    CONTACT_NORMALIZED_RE,
-    ERC20_WALLET_RE,
     EXTERNAL_DOMAIN_RE,
     MENTION_RE,
     PHONE_DIGITS_RE,
-    PHONE_NORMALIZED_RE,
     SPACED_TG_LINK_RE,
-    TRC20_WALLET_RE,
 )
 
 _INVISIBLE_STRIP_RE = re.compile(
@@ -335,17 +329,7 @@ class Detector:
                         detail=str(non_empty_lines),
                     )
 
-        # Layer 10: Forbidden keywords (built-in + group custom) on compact_text
-        use_builtin_kw = int(settings.get("builtin_keywords", 1))
-        if use_builtin_kw and compacted:
-            for kw in BUILTIN_KEYWORDS:
-                if kw in compacted:
-                    return DetectionResult(
-                        blocked=True,
-                        rule="builtin_keyword",
-                        reason="命中内置违禁词",
-                        detail=kw,
-                    )
+        # Layer 10: Forbidden keywords (global + group) on compact_text
         if custom_keywords and (compacted or normalized):
             for raw_kw in custom_keywords:
                 ckw = compact_text(raw_kw)
@@ -353,8 +337,8 @@ class Detector:
                     if ckw in compacted:
                         return DetectionResult(
                             blocked=True,
-                            rule="custom_keyword",
-                            reason="命中群自定义违禁词",
+                            rule="keyword",
+                            reason="命中违禁词",
                             detail=raw_kw,
                         )
                 else:
@@ -362,97 +346,40 @@ class Detector:
                     if nkw and nkw in normalized:
                         return DetectionResult(
                             blocked=True,
-                            rule="custom_keyword",
-                            reason="命中群自定义违禁词",
+                            rule="keyword",
+                            reason="命中违禁词",
                             detail=raw_kw,
                         )
 
-        # Layer 11: Built-in & custom regex rules
+        # Layer 11: External domain link (controlled by block_links) + global/group regex rules
         if raw_text:
-            # 11.1 External domain / bare link regex (controlled by block_links)
             if block_links:
                 m = EXTERNAL_DOMAIN_RE.search(normalized)
                 if m:
                     return DetectionResult(
                         blocked=True,
-                        rule="builtin_regex_link",
-                        reason="命中外部域名/链接规则",
+                        rule="block_links",
+                        reason="禁止发送外部域名/链接",
                         detail=m.group(0),
+                        delete_only=True,
                     )
 
-            # 11.2 Contact diversion regex on normalized text
-            if int(settings.get("builtin_contact", 1)):
-                m = CONTACT_NORMALIZED_RE.search(normalized)
-                if m:
-                    return DetectionResult(
-                        blocked=True,
-                        rule="builtin_regex_contact",
-                        reason="命中引流联系方式规则",
-                        detail=m.group(0),
-                    )
-
-                # 11.3 Compact-form contact diversion regex on compact_text
-                m = CONTACT_COMPACT_RE.search(compacted)
-                if m:
-                    return DetectionResult(
-                        blocked=True,
-                        rule="builtin_regex_contact_compact",
-                        reason="命中拆字引流联系方式规则",
-                        detail=m.group(0),
-                    )
-
-            # 11.4 Phone number regex (normalized + Chinese numeral digits)
-            if int(settings.get("builtin_phone", 1)):
-                m = PHONE_NORMALIZED_RE.search(normalized)
-                if m:
-                    return DetectionResult(
-                        blocked=True,
-                        rule="builtin_regex_phone",
-                        reason="命中手机号引流规则",
-                        detail=m.group(0),
-                    )
-                digits_text = normalize_digits_text(raw_text)
-                m = PHONE_DIGITS_RE.search(digits_text)
-                if m:
-                    return DetectionResult(
-                        blocked=True,
-                        rule="builtin_regex_phone_digits",
-                        reason="命中变体手机号引流规则",
-                        detail=m.group(0),
-                    )
-
-            # 11.5 Crypto wallets (MUST run on raw_text before lowercasing!)
-            if int(settings.get("builtin_trc20", 1)):
-                m = TRC20_WALLET_RE.search(raw_text)
-                if m:
-                    return DetectionResult(
-                        blocked=True,
-                        rule="builtin_regex_trc20",
-                        reason="命中 TRC20 钱包地址",
-                        detail=m.group(0),
-                    )
-            if int(settings.get("builtin_erc20", 1)):
-                m = ERC20_WALLET_RE.search(raw_text)
-                if m:
-                    return DetectionResult(
-                        blocked=True,
-                        rule="builtin_regex_erc20",
-                        reason="命中 ERC20 钱包地址",
-                        detail=m.group(0),
-                    )
-
-            # 11.6 Group custom regex rules (protected against invalid patterns)
+            digits_text: str | None = None
             for pattern in custom_regexes:
                 try:
                     compiled = re.compile(pattern)
                 except re.error:
                     continue
-                m = compiled.search(raw_text) or compiled.search(normalized)
+                m = compiled.search(raw_text) or compiled.search(normalized) or compiled.search(compacted)
+                if not m and pattern == PHONE_DIGITS_RE.pattern:
+                    if digits_text is None:
+                        digits_text = normalize_digits_text(raw_text)
+                    m = compiled.search(digits_text)
                 if m:
                     return DetectionResult(
                         blocked=True,
-                        rule="custom_regex",
-                        reason="命中群自定义正则",
+                        rule="regex",
+                        reason="命中正则规则",
                         detail=pattern,
                     )
 
@@ -461,23 +388,13 @@ class Detector:
             profile_raw = f"{msg.sender_full_name} {msg.sender_username}".strip()
             if profile_raw:
                 profile_compact = compact_text(profile_raw)
-                if use_builtin_kw:
-                    for kw in BUILTIN_KEYWORDS:
-                        if kw in profile_compact:
-                            return DetectionResult(
-                                blocked=True,
-                                rule="check_profile",
-                                reason="用户昵称/用户名含违禁词",
-                                detail=kw,
-                                delete_only=True,
-                            )
                 for raw_kw in custom_keywords:
                     ckw = compact_text(raw_kw)
                     if ckw and ckw in profile_compact:
                         return DetectionResult(
                             blocked=True,
                             rule="check_profile",
-                            reason="用户昵称/用户名含群违禁词",
+                            reason="用户昵称/用户名含违禁词",
                             detail=raw_kw,
                             delete_only=True,
                         )

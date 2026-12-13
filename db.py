@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from rules import DEFAULT_GLOBAL_REGEXES, RAW_BUILTIN_KEYWORDS
+
 
 VALID_ACTIONS: frozenset[str] = frozenset({"delete", "delete_mute", "delete_perm_mute"})
 
@@ -33,11 +35,6 @@ DEFAULT_SETTINGS: dict[str, int | str] = {
     "mute_after_deletes": 3,
     "perm_mute_after_mutes": 3,
     "notify_delete": 1,
-    "builtin_contact": 1,
-    "builtin_phone": 1,
-    "builtin_trc20": 1,
-    "builtin_erc20": 1,
-    "builtin_keywords": 1,
 }
 
 BOOL_KEYS: frozenset[str] = frozenset(
@@ -55,11 +52,6 @@ BOOL_KEYS: frozenset[str] = frozenset(
         "block_voice",
         "check_profile",
         "notify_delete",
-        "builtin_contact",
-        "builtin_phone",
-        "builtin_trc20",
-        "builtin_erc20",
-        "builtin_keywords",
     }
 )
 
@@ -233,6 +225,27 @@ class Database:
             int(r["chat_id"]): str(r["title"])
             for r in self._conn.execute("SELECT chat_id, title FROM groups").fetchall()
         }
+        self._seed_global_defaults()
+
+    def _seed_global_defaults(self) -> None:
+        """Seed built-in keywords and regexes into global rules (chat_id=0) once."""
+        if self.get_meta("seeded_global_defaults") == "1":
+            return
+        self._conn.executemany(
+            "INSERT OR IGNORE INTO keywords (chat_id, word) VALUES (0, ?)",
+            [(w,) for w in RAW_BUILTIN_KEYWORDS],
+        )
+        self._conn.executemany(
+            "INSERT OR IGNORE INTO regex_rules (chat_id, pattern) VALUES (0, ?)",
+            [(p,) for p in DEFAULT_GLOBAL_REGEXES],
+        )
+        self._conn.execute(
+            """
+            INSERT INTO bot_meta (key, value) VALUES ('seeded_global_defaults', '1')
+            ON CONFLICT(key) DO UPDATE SET value = '1'
+            """
+        )
+        self._conn.commit()
 
     def close(self) -> None:
         self._conn.close()
