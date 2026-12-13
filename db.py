@@ -310,6 +310,14 @@ class Database:
         self._conn.commit()
         return cur.rowcount > 0
 
+    def clear_keywords(self, chat_id: int) -> int:
+        cur = self._conn.execute(
+            "DELETE FROM keywords WHERE chat_id = ?",
+            (chat_id,),
+        )
+        self._conn.commit()
+        return cur.rowcount
+
     def get_keywords(self, chat_id: int) -> list[str]:
         rows = self._conn.execute(
             "SELECT word FROM keywords WHERE chat_id = ? ORDER BY word",

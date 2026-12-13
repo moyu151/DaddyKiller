@@ -467,59 +467,44 @@ def _build_num_editor_view(
 
 
 def _build_words_view(
-    db: Database, chat_id: int, page: int
+    db: Database, chat_id: int, page: int = 0
 ) -> tuple[str, InlineKeyboardMarkup]:
     title = html.escape(db.get_group_title(chat_id))
     words = db.get_keywords(chat_id)
     total = len(words)
-    max_page = max(0, (total - 1) // PAGE_SIZE)
-    page = max(0, min(page, max_page))
-    slice_items = words[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
 
-    rows: list[list[InlineKeyboardButton]] = []
-    for idx, word in enumerate(slice_items):
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text=f"🗑 {word[:28]}",
-                    callback_data=f"dk:dw:{chat_id}:{idx}:{page}",
-                )
-            ]
-        )
+    if words:
+        joined = ", ".join(words)
+        if len(joined) > 3400:
+            joined = joined[:3400].rsplit(",", 1)[0] + " ...（内容较长已截断显示）"
+        body = f"<pre>{html.escape(joined)}</pre>\n<i>点击上方代码块可一键复制；添加时自动去重。</i>"
+    else:
+        body = "暂无违禁词。"
 
-    nav_row: list[InlineKeyboardButton] = []
-    if page > 0:
-        nav_row.append(
-            InlineKeyboardButton(text="⬅️ 上一页", callback_data=f"dk:words:{chat_id}:{page - 1}")
-        )
-    if page < max_page:
-        nav_row.append(
-            InlineKeyboardButton(text="➡️ 下一页", callback_data=f"dk:words:{chat_id}:{page + 1}")
-        )
-    if nav_row:
-        rows.append(nav_row)
-
-    rows.append(
+    rows: list[list[InlineKeyboardButton]] = [
         [
             InlineKeyboardButton(
                 text="➕ 添加违禁词",
                 callback_data=f"dk:ask:{chat_id}:word",
             ),
             InlineKeyboardButton(
+                text="🧹 清空违禁词",
+                callback_data=f"dk:clrkw_ask:{chat_id}",
+            ),
+        ],
+        [
+            InlineKeyboardButton(
                 text="🔙 返回主面板",
                 callback_data=f"dk:main:{chat_id}",
-            ),
-        ]
-    )
-    if chat_id == 0:
-        hint = "点击词条即可删除（全局词库对所有群生效）。" if words else "暂无全局违禁词。"
-    else:
-        hint = "点击词条即可删除（全局词库在 🌐 全局设置 中管理）。" if words else "暂无本群违禁词。"
-    text = (
-        f"<b>🚫 违禁词管理 ({total} 条) — {title}</b>\n"
-        f"第 {page + 1}/{max_page + 1} 页 · {hint}"
-    )
+            )
+        ],
+    ]
+    scope_note = "（全局词库对所有群生效）" if chat_id == 0 else "（全局词库在 🌐 全局设置 中管理）"
+    text = f"<b>🚫 违禁词管理 ({total} 条) — {title}</b> {scope_note}\n\n{body}"
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+_REGEX_PAGE_SIZE = 10
 
 
 def _build_regexes_view(
@@ -528,21 +513,21 @@ def _build_regexes_view(
     title = html.escape(db.get_group_title(chat_id))
     regexes = db.get_regexes(chat_id)
     total = len(regexes)
-    max_page = max(0, (total - 1) // PAGE_SIZE)
+    max_page = max(0, (total - 1) // _REGEX_PAGE_SIZE)
     page = max(0, min(page, max_page))
-    slice_items = regexes[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
+    start_idx = page * _REGEX_PAGE_SIZE
+    slice_items = regexes[start_idx : start_idx + _REGEX_PAGE_SIZE]
+
+    if slice_items:
+        lines = [
+            f"{start_idx + i + 1}. <code>{html.escape(pat)}</code>"
+            for i, pat in enumerate(slice_items)
+        ]
+        body = "\n".join(lines)
+    else:
+        body = "暂无正则规则。"
 
     rows: list[list[InlineKeyboardButton]] = []
-    for idx, pat in enumerate(slice_items):
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text=f"🗑 {pat[:28]}",
-                    callback_data=f"dk:dr:{chat_id}:{idx}:{page}",
-                )
-            ]
-        )
-
     nav_row: list[InlineKeyboardButton] = []
     if page > 0:
         nav_row.append(
@@ -555,25 +540,32 @@ def _build_regexes_view(
     if nav_row:
         rows.append(nav_row)
 
+    action_row = [
+        InlineKeyboardButton(
+            text="➕ 添加正则",
+            callback_data=f"dk:ask:{chat_id}:regex",
+        )
+    ]
+    if regexes:
+        action_row.append(
+            InlineKeyboardButton(
+                text="🗑 删除 (按序号)",
+                callback_data=f"dk:ask:{chat_id}:delregex",
+            )
+        )
+    rows.append(action_row)
     rows.append(
         [
             InlineKeyboardButton(
-                text="➕ 添加正则",
-                callback_data=f"dk:ask:{chat_id}:regex",
-            ),
-            InlineKeyboardButton(
                 text="🔙 返回主面板",
                 callback_data=f"dk:main:{chat_id}",
-            ),
+            )
         ]
     )
-    if chat_id == 0:
-        hint = "点击规则即可删除（全局正则对所有群生效）。" if regexes else "暂无全局正则。"
-    else:
-        hint = "点击规则即可删除（全局正则在 🌐 全局设置 中管理）。" if regexes else "暂无本群正则。"
+    scope_note = "（全局正则对所有群生效）" if chat_id == 0 else "（全局正则在 🌐 全局设置 中管理）"
     text = (
-        f"<b>🧩 正则管理 ({total} 条) — {title}</b>\n"
-        f"第 {page + 1}/{max_page + 1} 页 · {hint}"
+        f"<b>🧩 正则管理 ({total} 条) — {title}</b> {scope_note}\n"
+        f"第 {page + 1}/{max_page + 1} 页：\n\n{body}"
     )
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -1051,6 +1043,38 @@ def create_panel_router(
             await _safe_edit(callback, text, kb)
             return
 
+        if action == "clrkw_ask":
+            total = len(db.get_keywords(chat_id))
+            if total == 0:
+                await callback.answer("当前没有可清空的违禁词", show_alert=True)
+                return
+            kb = InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(
+                            text=f"⚠️ 确认清空全部 {total} 条违禁词",
+                            callback_data=f"dk:clrkw_do:{chat_id}",
+                        )
+                    ],
+                    [InlineKeyboardButton(text="❌ 取消", callback_data=f"dk:words:{chat_id}:0")],
+                ]
+            )
+            await _safe_edit(
+                callback,
+                f"<b>⚠️ 清空确认 — {html.escape(db.get_group_title(chat_id))}</b>\n\n"
+                f"确定要清空全部 <b>{total}</b> 条违禁词吗？此操作不可撤销。",
+                kb,
+            )
+            await callback.answer()
+            return
+
+        if action == "clrkw_do":
+            removed = db.clear_keywords(chat_id)
+            text, kb = _build_words_view(db, chat_id, 0)
+            await _safe_edit(callback, text, kb)
+            await callback.answer(f"已清空 {removed} 条违禁词", show_alert=True)
+            return
+
         if action == "regex":
             page = int(parts[3]) if len(parts) >= 4 else 0
             text, kb = _build_regexes_view(db, chat_id, page)
@@ -1139,8 +1163,15 @@ def create_panel_router(
             )
             title = html.escape(db.get_group_title(chat_id))
             prompts = {
-                "word": f"<b>➕ 添加违禁词 — {title}</b>\n\n请直接发送要添加的违禁词（支持换行批量添加）：",
-                "regex": f"<b>➕ 添加自定义正则 — {title}</b>\n\n请直接发送一条 Python 正则表达式：",
+                "word": (
+                    f"<b>➕ 添加违禁词 — {title}</b>\n\n"
+                    "请发送要添加的违禁词（支持换行、逗号或空格批量添加，自动去重）："
+                ),
+                "regex": f"<b>➕ 添加正则 — {title}</b>\n\n请直接发送一条 Python 正则表达式：",
+                "delregex": (
+                    f"<b>🗑 按序号删除正则 — {title}</b>\n\n"
+                    "请发送要删除的正则序号（支持多个，用空格或逗号分隔，如 <code>1 3</code>）："
+                ),
                 "wl": (
                     f"<b>➕ 添加白名单 — {title}</b>\n\n"
                     "请发送 <code>@username</code>、用户数字 ID，或直接转发该用户的消息："
@@ -1169,6 +1200,15 @@ def create_panel_router(
             elif mode == "admin":
                 prompt_text = prompts["admin"]
                 back_cb = f"dk:admins:{chat_id}:0"
+            elif mode == "word":
+                prompt_text = prompts["word"]
+                back_cb = f"dk:words:{chat_id}:0"
+            elif mode in ("regex", "delregex"):
+                prompt_text = prompts[mode]
+                back_cb = f"dk:regex:{chat_id}:0"
+            elif mode == "wl":
+                prompt_text = prompts["wl"]
+                back_cb = f"dk:wl:{chat_id}:0"
             else:
                 prompt_text = prompts.get(mode, "请输入内容：")
                 back_cb = f"dk:main:{chat_id}"
@@ -1309,15 +1349,41 @@ def create_panel_router(
             return
 
         if mode == "word":
-            words = [w.strip() for w in raw.splitlines() if w.strip()]
+            words = [w.strip() for w in re.split(r"[\s,，]+", raw) if w.strip()]
             if not words:
                 await message.answer("请输入有效违禁词。")
                 return
-            added = sum(1 for w in words if db.add_keyword(chat_id, w))
+            unique_words = list(dict.fromkeys(words))
+            added = sum(1 for w in unique_words if db.add_keyword(chat_id, w))
+            skipped = len(unique_words) - added
             pending_inputs.pop(user.id, None)
             text, kb = _build_words_view(db, chat_id, 0)
             await message.answer(
-                f"✅ 新增 {added} 条违禁词。\n\n{text}",
+                f"✅ 新增 {added} 条违禁词（去重跳过 {skipped} 条）。\n\n{text}",
+                reply_markup=kb,
+                parse_mode="HTML",
+            )
+            return
+
+        if mode == "delregex":
+            tokens = [t for t in re.split(r"[\s,，]+", raw) if t]
+            indices: list[int] = []
+            for tok in tokens:
+                if tok.isdigit() and int(tok) >= 1:
+                    indices.append(int(tok))
+            if not indices:
+                await message.answer("❌ 请输入有效的正整数序号（例如 <code>1</code> 或 <code>1 3</code>）：", parse_mode="HTML")
+                return
+            regexes = db.get_regexes(chat_id)
+            deleted_count = 0
+            for idx in dict.fromkeys(indices):
+                if 1 <= idx <= len(regexes):
+                    if db.delete_regex(chat_id, regexes[idx - 1]):
+                        deleted_count += 1
+            pending_inputs.pop(user.id, None)
+            text, kb = _build_regexes_view(db, chat_id, 0)
+            await message.answer(
+                f"✅ 已删除 {deleted_count} 条正则。\n\n{text}",
                 reply_markup=kb,
                 parse_mode="HTML",
             )

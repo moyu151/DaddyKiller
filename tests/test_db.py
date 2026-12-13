@@ -57,6 +57,11 @@ class TestDatabase(unittest.TestCase):
         self.assertTrue(self.db.delete_keyword(chat_id, "测试词"))
         self.assertEqual(self.db.get_keywords(chat_id), [])
 
+        self.db.add_keyword(chat_id, "词1")
+        self.db.add_keyword(chat_id, "词2")
+        self.assertEqual(self.db.clear_keywords(chat_id), 2)
+        self.assertEqual(self.db.get_keywords(chat_id), [])
+
         self.assertTrue(self.db.add_regex(chat_id, r"spam\d+"))
         self.assertEqual(self.db.get_regexes(chat_id), [r"spam\d+"])
         self.assertTrue(self.db.delete_regex(chat_id, r"spam\d+"))
