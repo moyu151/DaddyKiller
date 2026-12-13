@@ -101,3 +101,38 @@ PROFILE_LINK_RE = re.compile(
     r"(?:https?\s*:\s*/\s*/|t\s*\.\s*m\s*e\s*/|telegram\s*\.\s*(?:me|dog)\s*/)",
     re.IGNORECASE,
 )
+
+# Metadata for displaying & toggling built-in regexes in the UI panel:
+# (setting_key, display_name, pattern, description)
+BUILTIN_REGEX_DEFS: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "block_links",
+        "外部域名 / 裸链接",
+        EXTERNAL_DOMAIN_RE.pattern,
+        "与「拦截链接」开关联动",
+    ),
+    (
+        "builtin_contact",
+        "微信 / QQ / 引流联系方式",
+        CONTACT_NORMALIZED_RE.pattern,
+        "账号主体须含至少1位数字（防误杀），同时匹配拆字压缩态",
+    ),
+    (
+        "builtin_phone",
+        "手机号及中文数字变体",
+        PHONE_NORMALIZED_RE.pattern,
+        "同时检测「一三八...」中文数字变体",
+    ),
+    (
+        "builtin_trc20",
+        "TRC20 钱包地址",
+        TRC20_WALLET_RE.pattern,
+        "Base58 区分大小写，匹配原始文本",
+    ),
+    (
+        "builtin_erc20",
+        "ERC20 钱包地址",
+        ERC20_WALLET_RE.pattern,
+        "0x 开头 40 位十六进制地址",
+    ),
+)

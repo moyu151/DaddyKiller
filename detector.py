@@ -299,61 +299,65 @@ class Detector:
                     )
 
             # 11.2 Contact diversion regex on normalized text
-            m = CONTACT_NORMALIZED_RE.search(normalized)
-            if m:
-                return DetectionResult(
-                    blocked=True,
-                    rule="builtin_regex_contact",
-                    reason="命中引流联系方式规则",
-                    detail=m.group(0),
-                )
+            if int(settings.get("builtin_contact", 1)):
+                m = CONTACT_NORMALIZED_RE.search(normalized)
+                if m:
+                    return DetectionResult(
+                        blocked=True,
+                        rule="builtin_regex_contact",
+                        reason="命中引流联系方式规则",
+                        detail=m.group(0),
+                    )
 
-            # 11.3 Compact-form contact diversion regex on compact_text
-            m = CONTACT_COMPACT_RE.search(compacted)
-            if m:
-                return DetectionResult(
-                    blocked=True,
-                    rule="builtin_regex_contact_compact",
-                    reason="命中拆字引流联系方式规则",
-                    detail=m.group(0),
-                )
+                # 11.3 Compact-form contact diversion regex on compact_text
+                m = CONTACT_COMPACT_RE.search(compacted)
+                if m:
+                    return DetectionResult(
+                        blocked=True,
+                        rule="builtin_regex_contact_compact",
+                        reason="命中拆字引流联系方式规则",
+                        detail=m.group(0),
+                    )
 
             # 11.4 Phone number regex (normalized + Chinese numeral digits)
-            m = PHONE_NORMALIZED_RE.search(normalized)
-            if m:
-                return DetectionResult(
-                    blocked=True,
-                    rule="builtin_regex_phone",
-                    reason="命中手机号引流规则",
-                    detail=m.group(0),
-                )
-            digits_text = normalize_digits_text(raw_text)
-            m = PHONE_DIGITS_RE.search(digits_text)
-            if m:
-                return DetectionResult(
-                    blocked=True,
-                    rule="builtin_regex_phone_digits",
-                    reason="命中变体手机号引流规则",
-                    detail=m.group(0),
-                )
+            if int(settings.get("builtin_phone", 1)):
+                m = PHONE_NORMALIZED_RE.search(normalized)
+                if m:
+                    return DetectionResult(
+                        blocked=True,
+                        rule="builtin_regex_phone",
+                        reason="命中手机号引流规则",
+                        detail=m.group(0),
+                    )
+                digits_text = normalize_digits_text(raw_text)
+                m = PHONE_DIGITS_RE.search(digits_text)
+                if m:
+                    return DetectionResult(
+                        blocked=True,
+                        rule="builtin_regex_phone_digits",
+                        reason="命中变体手机号引流规则",
+                        detail=m.group(0),
+                    )
 
             # 11.5 Crypto wallets (MUST run on raw_text before lowercasing!)
-            m = TRC20_WALLET_RE.search(raw_text)
-            if m:
-                return DetectionResult(
-                    blocked=True,
-                    rule="builtin_regex_trc20",
-                    reason="命中 TRC20 钱包地址",
-                    detail=m.group(0),
-                )
-            m = ERC20_WALLET_RE.search(raw_text)
-            if m:
-                return DetectionResult(
-                    blocked=True,
-                    rule="builtin_regex_erc20",
-                    reason="命中 ERC20 钱包地址",
-                    detail=m.group(0),
-                )
+            if int(settings.get("builtin_trc20", 1)):
+                m = TRC20_WALLET_RE.search(raw_text)
+                if m:
+                    return DetectionResult(
+                        blocked=True,
+                        rule="builtin_regex_trc20",
+                        reason="命中 TRC20 钱包地址",
+                        detail=m.group(0),
+                    )
+            if int(settings.get("builtin_erc20", 1)):
+                m = ERC20_WALLET_RE.search(raw_text)
+                if m:
+                    return DetectionResult(
+                        blocked=True,
+                        rule="builtin_regex_erc20",
+                        reason="命中 ERC20 钱包地址",
+                        detail=m.group(0),
+                    )
 
             # 11.6 Group custom regex rules (protected against invalid patterns)
             for pattern in custom_regexes:

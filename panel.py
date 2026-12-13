@@ -21,6 +21,7 @@ from admin_cache import AdminCache
 from config import Config
 from db import Database, validate_setting
 from detector import Detector, EntityInfo, MessageInput
+from rules import BUILTIN_REGEX_DEFS
 
 PAGE_SIZE = 8
 
@@ -419,6 +420,14 @@ def _build_regexes_view(
     rows.append(
         [
             InlineKeyboardButton(
+                text="📋 内置正则开关与列表",
+                callback_data=f"dk:bregex:{chat_id}",
+            )
+        ]
+    )
+    rows.append(
+        [
+            InlineKeyboardButton(
                 text="➕ 添加正则",
                 callback_data=f"dk:ask:{chat_id}:regex",
             ),
@@ -428,12 +437,47 @@ def _build_regexes_view(
             ),
         ]
     )
-    hint = "点击规则即可删除。" if regexes else "暂无自定义正则（内置正则仍生效）。"
+    hint = "点击规则即可删除。" if regexes else "暂无自定义正则。"
     text = (
-        f"<b>🧩 自定义正则 ({total} 条) — {title}</b>\n"
+        f"<b>🧩 正则管理（自定义 {total} 条） — {title}</b>\n"
         f"第 {page + 1}/{max_page + 1} 页 · {hint}"
     )
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _build_builtin_regexes_view(
+    db: Database, chat_id: int
+) -> tuple[str, InlineKeyboardMarkup]:
+    title = html.escape(db.get_group_title(chat_id))
+    s = db.get_settings(chat_id)
+
+    lines = [f"<b>📋 内置正则清单与开关 — {title}</b>\n"]
+    rows: list[list[InlineKeyboardButton]] = []
+
+    for idx, (key, name, pattern, desc) in enumerate(BUILTIN_REGEX_DEFS, 1):
+        enabled = bool(int(s.get(key, 1)))
+        icon = "✅" if enabled else "❌"
+        lines.append(
+            f"{idx}. {icon} <b>{html.escape(name)}</b>（<code>{html.escape(key)}</code>）\n"
+            f"   {html.escape(desc)}\n"
+            f"   <code>{html.escape(pattern)}</code>"
+        )
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"{icon} {name}",
+                    callback_data=f"dk:togbr:{chat_id}:{key}",
+                )
+            ]
+        )
+
+    rows.append(
+        [
+            InlineKeyboardButton(text="🔙 返回正则管理", callback_data=f"dk:regex:{chat_id}:0"),
+            InlineKeyboardButton(text="🏠 主面板", callback_data=f"dk:main:{chat_id}"),
+        ]
+    )
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _whitelist_items(db: Database, chat_id: int) -> list[tuple[str, str]]:
@@ -815,6 +859,24 @@ def create_panel_router(
             await _safe_edit(callback, text, kb)
             await callback.answer()
             return
+
+        if action == "bregex":
+            text, kb = _build_builtin_regexes_view(db, chat_id)
+            await _safe_edit(callback, text, kb)
+            await callback.answer()
+            return
+
+        if action == "togbr" and len(parts) >= 4:
+            key = parts[3]
+            valid_keys = {item[0] for item in BUILTIN_REGEX_DEFS}
+            if key in valid_keys:
+                s = db.get_settings(chat_id)
+                new_val = 0 if int(s.get(key, 1)) else 1
+                db.set_setting(chat_id, key, new_val)
+                text, kb = _build_builtin_regexes_view(db, chat_id)
+                await _safe_edit(callback, text, kb)
+                await callback.answer("已开启" if new_val else "已关闭")
+                return
 
         if action == "dr" and len(parts) >= 5:
             idx, page = int(parts[3]), int(parts[4])

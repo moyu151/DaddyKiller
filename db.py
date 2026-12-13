@@ -27,6 +27,10 @@ DEFAULT_SETTINGS: dict[str, int | str] = {
     "mute_minutes": 60,
     "warn_before_ban": 3,
     "notify_delete": 1,
+    "builtin_contact": 1,
+    "builtin_phone": 1,
+    "builtin_trc20": 1,
+    "builtin_erc20": 1,
 }
 
 BOOL_KEYS: frozenset[str] = frozenset(
@@ -40,6 +44,10 @@ BOOL_KEYS: frozenset[str] = frozenset(
         "block_media",
         "check_profile",
         "notify_delete",
+        "builtin_contact",
+        "builtin_phone",
+        "builtin_trc20",
+        "builtin_erc20",
     }
 )
 

@@ -179,6 +179,31 @@ class TestDetector(unittest.TestCase):
         self.assertTrue(res.blocked)
         self.assertEqual(res.rule, "custom_regex")
 
+    def test_layer11_builtin_regex_toggles(self) -> None:
+        s_off = dict(
+            self.settings,
+            builtin_contact=0,
+            builtin_phone=0,
+            builtin_trc20=0,
+            builtin_erc20=0,
+        )
+        self.assertFalse(
+            self.detector.check(self._msg("加➕薇✨信：abc_12345"), s_off).blocked
+        )
+        self.assertFalse(
+            self.detector.check(self._msg("电话 138-0013-8000"), s_off).blocked
+        )
+        self.assertFalse(
+            self.detector.check(
+                self._msg("TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL"), s_off
+            ).blocked
+        )
+        self.assertFalse(
+            self.detector.check(
+                self._msg("0x742d35Cc6634C0532925a3b844Bc454e4438f44e"), s_off
+            ).blocked
+        )
+
     # Layer 12: Profile check
     def test_layer12_profile_check(self) -> None:
         res_link = self.detector.check(
