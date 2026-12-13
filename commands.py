@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 import re
+from typing import Any
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import ChatMemberUpdatedFilter, Command, CommandObject, JOIN_TRANSITION, LEAVE_TRANSITION
@@ -89,6 +91,33 @@ def create_commands_router(
     admin_cache: AdminCache,
 ) -> Router:
     router = Router(name="group_shortcuts")
+    background_tasks: set[asyncio.Task[Any]] = set()
+
+    async def _delete_later(messages: tuple[Message, ...], delay: int) -> None:
+        try:
+            await asyncio.sleep(delay)
+            for msg in messages:
+                try:
+                    await msg.delete()
+                except TelegramAPIError:
+                    pass
+        except Exception:
+            logger.debug("Auto-delete shortcut message failed", exc_info=True)
+
+    async def _reply_auto_delete(
+        message: Message,
+        text: str,
+        *,
+        reply_markup: InlineKeyboardMarkup | None = None,
+    ) -> None:
+        notice = await message.reply(
+            text, reply_markup=reply_markup, parse_mode="HTML"
+        )
+        delay = config.notice_delete_seconds
+        if delay > 0:
+            task = asyncio.create_task(_delete_later((notice, message), delay))
+            background_tasks.add(task)
+            task.add_done_callback(background_tasks.discard)
 
     @router.my_chat_member(ChatMemberUpdatedFilter(member_status_changed=JOIN_TRANSITION))
     async def on_bot_joined(event: ChatMemberUpdated, bot: Bot) -> None:
@@ -138,12 +167,12 @@ def create_commands_router(
         wl_count = len(db.get_whitelist_users(chat_id)) + len(db.get_whitelist_usernames(chat_id))
         state = "✅ 运行中" if int(s["enabled"]) else "⏸ 已暂停"
         kb = await _panel_button_markup(bot, chat_id)
-        await message.reply(
+        await _reply_auto_delete(
+            message,
             f"<b>📊 群状态</b>：{state} | 处置：<code>{html.escape(str(s['action']))}</code>\n"
             f"• 白名单：{wl_count} | 违禁词：{len(db.get_effective_keywords(chat_id))} | 正则：{len(db.get_effective_regexes(chat_id))}\n"
             f"• 累计拦截：删帖 {stats.deleted_count} / 禁言 {stats.muted_count} / 永久禁言 {stats.banned_count}",
             reply_markup=kb,
-            parse_mode="HTML",
         )
 
     @router.message(group_filter, Command("wl", "whitelist"))
@@ -154,22 +183,22 @@ def create_commands_router(
         kind, target = _extract_target_from_command(message, command.args or "")
         if kind == "user_id" and isinstance(target, int):
             db.add_whitelist_user(message.chat.id, target)
-            await message.reply(
+            await _reply_auto_delete(
+                message,
                 f"✅ 已将用户 ID <code>{target}</code> 加入白名单（违规已清零）。",
-                parse_mode="HTML",
             )
         elif kind == "username" and isinstance(target, str):
             db.add_whitelist_username(message.chat.id, target)
-            await message.reply(
+            await _reply_auto_delete(
+                message,
                 f"✅ 已将 <code>@{html.escape(target)}</code> 加入白名单。",
-                parse_mode="HTML",
             )
         else:
             kb = await _panel_button_markup(bot, message.chat.id)
-            await message.reply(
+            await _reply_auto_delete(
+                message,
                 "用法：回复某人消息发送 <code>/wl</code>，或 <code>/wl @username</code>",
                 reply_markup=kb,
-                parse_mode="HTML",
             )
 
     @router.message(group_filter, Command("unwl", "unwhitelist"))
@@ -185,7 +214,7 @@ def create_commands_router(
                 if ok
                 else f"⚠️ 用户 ID <code>{target}</code> 不在白名单中。"
             )
-            await message.reply(msg, parse_mode="HTML")
+            await _reply_auto_delete(message, msg)
         elif kind == "username" and isinstance(target, str):
             ok = db.remove_whitelist_username(message.chat.id, target)
             msg = (
@@ -193,11 +222,11 @@ def create_commands_router(
                 if ok
                 else f"⚠️ <code>@{html.escape(target)}</code> 不在白名单中。"
             )
-            await message.reply(msg, parse_mode="HTML")
+            await _reply_auto_delete(message, msg)
         else:
-            await message.reply(
+            await _reply_auto_delete(
+                message,
                 "用法：回复某人消息发送 <code>/unwl</code>，或 <code>/unwl @username</code>",
-                parse_mode="HTML",
             )
 
     @router.message(group_filter, Command("addadmin"))
@@ -209,14 +238,14 @@ def create_commands_router(
         if kind == "user_id" and isinstance(target, int):
             db.add_bot_admin(message.chat.id, target)
             db.add_panel_user(target)
-            await message.reply(
+            await _reply_auto_delete(
+                message,
                 f"✅ 已授权用户 ID <code>{target}</code> 为本群机器人管理员。",
-                parse_mode="HTML",
             )
         else:
-            await message.reply(
+            await _reply_auto_delete(
+                message,
                 "用法：回复某人消息发送 <code>/addadmin</code>，或 <code>/addadmin 用户数字ID</code>",
-                parse_mode="HTML",
             )
 
     @router.message(group_filter, Command("deladmin"))
@@ -231,11 +260,11 @@ def create_commands_router(
                 if ok
                 else f"⚠️ 用户 ID <code>{target}</code> 不在授权管理员列表中。"
             )
-            await message.reply(msg, parse_mode="HTML")
+            await _reply_auto_delete(message, msg)
         else:
-            await message.reply(
+            await _reply_auto_delete(
+                message,
                 "用法：回复某人消息发送 <code>/deladmin</code>，或 <code>/deladmin 用户数字ID</code>",
-                parse_mode="HTML",
             )
 
     @router.message(group_filter, Command("gkey"))
@@ -245,18 +274,18 @@ def create_commands_router(
         db.upsert_group(message.chat.id, message.chat.title or "")
         raw = (command.args or "").strip()
         if not raw:
-            await message.reply(
+            await _reply_auto_delete(
+                message,
                 "用法：<code>/gkey 违禁词</code>（支持空格或逗号批量添加至全局词库）",
-                parse_mode="HTML",
             )
             return
         words = [w.strip() for w in re.split(r"[\s,，]+", raw) if w.strip()]
         unique_words = list(dict.fromkeys(words))
         added = sum(1 for w in unique_words if db.add_keyword(0, w))
         skipped = len(unique_words) - added
-        await message.reply(
+        await _reply_auto_delete(
+            message,
             f"✅ 已加入全局违禁词库：新增 {added} 条（去重跳过 {skipped} 条）。",
-            parse_mode="HTML",
         )
 
     @router.message(group_filter, Command("gmute"))
@@ -278,9 +307,9 @@ def create_commands_router(
             target_name = reply.from_user.full_name
 
         if target_id is None:
-            await message.reply(
+            await _reply_auto_delete(
+                message,
                 "用法：回复目标用户的消息发送 <code>/gmute</code>，或 <code>/gmute 用户数字ID</code>",
-                parse_mode="HTML",
             )
             return
 
@@ -289,7 +318,7 @@ def create_commands_router(
             or target_id in db.get_bot_admins(0)
             or target_id in db.get_bot_admins(chat_id)
         ):
-            await message.reply("⚠️ 目标为授权管理员，无法全局禁言。")
+            await _reply_auto_delete(message, "⚠️ 目标为授权管理员，无法全局禁言。")
             return
 
         db.add_global_mute(target_id)
@@ -308,9 +337,9 @@ def create_commands_router(
         except TelegramAPIError as exc:
             logger.warning("Failed to restrict globally muted user %s in %s: %s", target_id, chat_id, exc)
 
-        await message.reply(
+        await _reply_auto_delete(
+            message,
             f"🔇 已将 <b>{html.escape(target_name)}</b> (<code>{target_id}</code>) 加入全局永久禁言名单，所有托管群同步生效。",
-            parse_mode="HTML",
         )
 
     return router

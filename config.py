@@ -42,7 +42,7 @@ class Config:
     bot_token: str
     super_admins: frozenset[int] = field(default_factory=frozenset)
     db_path: Path = Path("data/daddykiller.db")
-    notice_delete_seconds: int = 8
+    notice_delete_seconds: int = 10
     admin_cache_ttl: int = 120
     log_level: str = "INFO"
 
@@ -59,7 +59,7 @@ def load_config(env_file: str | Path = ".env") -> Config:
 
     super_admins = _parse_int_set(os.environ.get("SUPER_ADMINS", ""))
     db_path = Path(os.environ.get("DB_PATH", "data/daddykiller.db").strip() or "data/daddykiller.db")
-    notice_delete_seconds = max(0, int(os.environ.get("NOTICE_DELETE_SECONDS", "8")))
+    notice_delete_seconds = max(0, int(os.environ.get("NOTICE_DELETE_SECONDS", "10")))
     admin_cache_ttl = max(10, int(os.environ.get("ADMIN_CACHE_TTL", "120")))
     log_level = os.environ.get("LOG_LEVEL", "INFO").strip().upper() or "INFO"
 
