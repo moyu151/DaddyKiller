@@ -48,6 +48,7 @@ class MessageInput:
     entities: list[EntityInfo] = field(default_factory=list)
     has_media: bool = False
     media_type: str = ""
+    media_category: str = ""  # "photo" | "video" | "document"
     is_forwarded: bool = False
     via_bot: bool = False
     is_sender_chat: bool = False
@@ -204,16 +205,31 @@ class Detector:
                 delete_only=True,
             )
 
-        # Layer 5: Media restriction
-        if int(settings.get("block_media", 1)) and msg.has_media:
-            media_label = f"({msg.media_type})" if msg.media_type else ""
-            return DetectionResult(
-                blocked=True,
-                rule="block_media",
-                reason=f"禁止发送媒体文件{media_label}",
-                detail=msg.media_type,
-                delete_only=True,
-            )
+        # Layer 5: Media restriction (photo / video / document)
+        if msg.has_media:
+            cat = msg.media_category
+            if not cat:
+                if msg.media_type in ("图片", "动图"):
+                    cat = "photo"
+                elif msg.media_type in ("视频", "视频消息"):
+                    cat = "video"
+                else:
+                    cat = "document"
+            rule_key = f"block_{cat}"
+            fallback = settings.get("block_media", 1)
+            if int(settings.get(rule_key, fallback)):
+                media_label = msg.media_type or {
+                    "photo": "图片",
+                    "video": "视频",
+                    "document": "文件",
+                }.get(cat, "媒体文件")
+                return DetectionResult(
+                    blocked=True,
+                    rule=rule_key,
+                    reason=f"禁止发送{media_label}",
+                    detail=msg.media_type,
+                    delete_only=True,
+                )
 
         # Layer 6: Sliding window flood protection (skipped on dry_run / /test)
         flood_count = int(settings.get("flood_count", 5))

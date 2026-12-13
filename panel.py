@@ -35,7 +35,9 @@ _BOOL_LABELS: tuple[tuple[str, str], ...] = (
     ("block_forwards", "拦截转发消息"),
     ("block_sender_chat", "拦截频道马甲"),
     ("block_via_bot", "拦截内联机器人"),
-    ("block_media", "拦截图片/视频/文件"),
+    ("block_photo", "拦截图片 (含动图)"),
+    ("block_video", "拦截视频 (含视频消息)"),
+    ("block_document", "拦截文件 (文档/贴纸/语音等)"),
     ("check_profile", "检查昵称/用户名"),
     ("notify_delete", "拦截提示自动销毁"),
 )

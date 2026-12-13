@@ -19,17 +19,17 @@ from detector import Detector, EntityInfo, MessageInput
 
 logger = logging.getLogger(__name__)
 
-# Media attributes blocked when block_media == 1 (search group default)
-_RESTRICTED_MEDIA_FIELDS: tuple[tuple[str, str], ...] = (
-    ("photo", "图片"),
-    ("video", "视频"),
-    ("document", "文档"),
-    ("animation", "动图"),
-    ("sticker", "贴纸"),
-    ("voice", "语音"),
-    ("audio", "音频"),
-    ("video_note", "视频消息"),
-    ("contact", "名片"),
+# Media attributes grouped into photo / video / document categories
+_RESTRICTED_MEDIA_FIELDS: tuple[tuple[str, str, str], ...] = (
+    ("photo", "photo", "图片"),
+    ("animation", "photo", "动图"),
+    ("video", "video", "视频"),
+    ("video_note", "video", "视频消息"),
+    ("document", "document", "文档"),
+    ("sticker", "document", "贴纸"),
+    ("voice", "document", "语音"),
+    ("audio", "document", "音频"),
+    ("contact", "document", "名片"),
 )
 
 # Extra non-service content fields (so we know a message isn't a pure system service event)
@@ -44,18 +44,18 @@ _OTHER_CONTENT_FIELDS: tuple[str, ...] = (
 )
 
 
-def _detect_media(message: Message) -> tuple[bool, str]:
-    for attr, label in _RESTRICTED_MEDIA_FIELDS:
+def _detect_media(message: Message) -> tuple[bool, str, str]:
+    for attr, category, label in _RESTRICTED_MEDIA_FIELDS:
         if getattr(message, attr, None):
-            return True, label
-    return False, ""
+            return True, category, label
+    return False, "", ""
 
 
 def _is_service_message(message: Message) -> bool:
     """Return True if the message is a system service event with no user content/media."""
     if message.text or message.caption:
         return False
-    has_media, _ = _detect_media(message)
+    has_media, _, _ = _detect_media(message)
     if has_media:
         return False
     for attr in _OTHER_CONTENT_FIELDS:
@@ -80,7 +80,7 @@ def _build_message_input(message: Message) -> MessageInput:
                     )
                 )
 
-    has_media, media_type = _detect_media(message)
+    has_media, media_category, media_type = _detect_media(message)
     is_sender_chat = bool(
         message.sender_chat is not None and message.sender_chat.id != message.chat.id
     )
@@ -97,6 +97,7 @@ def _build_message_input(message: Message) -> MessageInput:
         entities=entities,
         has_media=has_media,
         media_type=media_type,
+        media_category=media_category,
         is_forwarded=message.forward_origin is not None,
         via_bot=message.via_bot is not None,
         is_sender_chat=is_sender_chat,

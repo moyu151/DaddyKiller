@@ -38,13 +38,43 @@ class TestDetector(unittest.TestCase):
         self.assertTrue(res.blocked)
         self.assertEqual(res.rule, "block_via_bot")
 
-    # Layer 5: Media restriction
+    # Layer 5: Media restriction (photo / video / document)
     def test_layer5_media(self) -> None:
-        res = self.detector.check(
-            self._msg("", has_media=True, media_type="图片"), self.settings
+        res_photo = self.detector.check(
+            self._msg("", has_media=True, media_type="图片", media_category="photo"),
+            self.settings,
         )
-        self.assertTrue(res.blocked)
-        self.assertEqual(res.rule, "block_media")
+        self.assertTrue(res_photo.blocked)
+        self.assertEqual(res_photo.rule, "block_photo")
+
+        res_video = self.detector.check(
+            self._msg("", has_media=True, media_type="视频", media_category="video"),
+            self.settings,
+        )
+        self.assertTrue(res_video.blocked)
+        self.assertEqual(res_video.rule, "block_video")
+
+        res_doc = self.detector.check(
+            self._msg("", has_media=True, media_type="文档", media_category="document"),
+            self.settings,
+        )
+        self.assertTrue(res_doc.blocked)
+        self.assertEqual(res_doc.rule, "block_document")
+
+        # Disabling block_photo allows photos while still blocking video & document
+        s_allow_photo = dict(self.settings, block_photo=0)
+        self.assertFalse(
+            self.detector.check(
+                self._msg("", has_media=True, media_type="图片", media_category="photo"),
+                s_allow_photo,
+            ).blocked
+        )
+        self.assertTrue(
+            self.detector.check(
+                self._msg("", has_media=True, media_type="视频", media_category="video"),
+                s_allow_photo,
+            ).blocked
+        )
 
     # Layer 6: Sliding window flood & dry_run isolation
     def test_layer6_flood_and_dry_run(self) -> None:
