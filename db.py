@@ -1,0 +1,394 @@
+"""SQLite (WAL mode) storage layer and per-group configuration for DaddyKillerBOT."""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+
+VALID_ACTIONS: frozenset[str] = frozenset({"delete", "delete_mute", "delete_ban"})
+
+DEFAULT_SETTINGS: dict[str, int | str] = {
+    "enabled": 1,
+    "block_links": 1,
+    "block_mentions": 1,
+    "block_forwards": 1,
+    "block_sender_chat": 1,
+    "block_via_bot": 1,
+    "block_media": 1,
+    "check_profile": 1,
+    "max_length": 60,
+    "max_lines": 3,
+    "flood_count": 5,
+    "flood_window": 10,
+    "action": "delete_mute",
+    "mute_minutes": 60,
+    "warn_before_ban": 3,
+    "notify_delete": 1,
+}
+
+BOOL_KEYS: frozenset[str] = frozenset(
+    {
+        "enabled",
+        "block_links",
+        "block_mentions",
+        "block_forwards",
+        "block_sender_chat",
+        "block_via_bot",
+        "block_media",
+        "check_profile",
+        "notify_delete",
+    }
+)
+
+NON_NEG_INT_KEYS: frozenset[str] = frozenset(
+    {
+        "max_length",
+        "max_lines",
+        "flood_count",
+        "warn_before_ban",
+    }
+)
+
+POS_INT_KEYS: frozenset[str] = frozenset(
+    {
+        "flood_window",
+        "mute_minutes",
+    }
+)
+
+
+def validate_setting(key: str, raw_value: str) -> tuple[bool, int | str, str]:
+    """Validate and coerce a setting value.
+
+    Returns (ok, parsed_value, error_message).
+    """
+    key = key.strip().lower()
+    val = raw_value.strip().lower()
+
+    if key not in DEFAULT_SETTINGS:
+        return False, "", f"未知配置项 `{key}`。可用项：{', '.join(DEFAULT_SETTINGS.keys())}"
+
+    if key in BOOL_KEYS:
+        if val in ("1", "true", "on", "yes"):
+            return True, 1, ""
+        if val in ("0", "false", "off", "no"):
+            return True, 0, ""
+        return False, "", f"`{key}` 仅支持 0 或 1（或 on/off）"
+
+    if key in NON_NEG_INT_KEYS:
+        try:
+            num = int(val)
+        except ValueError:
+            return False, "", f"`{key}` 必须是非负整数"
+        if num < 0:
+            return False, "", f"`{key}` 不能小于 0"
+        return True, num, ""
+
+    if key in POS_INT_KEYS:
+        try:
+            num = int(val)
+        except ValueError:
+            return False, "", f"`{key}` 必须是正整数"
+        if num <= 0:
+            return False, "", f"`{key}` 必须大于 0"
+        return True, num, ""
+
+    if key == "action":
+        if val not in VALID_ACTIONS:
+            return False, "", f"`action` 仅支持：{' / '.join(sorted(VALID_ACTIONS))}"
+        return True, val, ""
+
+    return False, "", f"不支持的配置项 `{key}`"
+
+
+@dataclass(slots=True)
+class GroupStats:
+    deleted_count: int = 0
+    muted_count: int = 0
+    banned_count: int = 0
+
+
+class Database:
+    """Thin synchronous SQLite wrapper with WAL mode enabled."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        self.db_path = Path(db_path)
+        if str(db_path) != ":memory:":
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(
+            str(self.db_path),
+            check_same_thread=False,
+        )
+        self._conn.row_factory = sqlite3.Row
+        self._init_db()
+
+    def _init_db(self) -> None:
+        cur = self._conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL;")
+        cur.execute("PRAGMA synchronous=NORMAL;")
+        cur.execute("PRAGMA busy_timeout=5000;")
+        cur.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS group_settings (
+                chat_id INTEGER NOT NULL,
+                key     TEXT NOT NULL,
+                value   TEXT NOT NULL,
+                PRIMARY KEY (chat_id, key)
+            );
+
+            CREATE TABLE IF NOT EXISTS keywords (
+                chat_id INTEGER NOT NULL,
+                word    TEXT NOT NULL,
+                PRIMARY KEY (chat_id, word)
+            );
+
+            CREATE TABLE IF NOT EXISTS regex_rules (
+                chat_id INTEGER NOT NULL,
+                pattern TEXT NOT NULL,
+                PRIMARY KEY (chat_id, pattern)
+            );
+
+            CREATE TABLE IF NOT EXISTS whitelist_users (
+                chat_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                PRIMARY KEY (chat_id, user_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS whitelist_usernames (
+                chat_id  INTEGER NOT NULL,
+                username TEXT NOT NULL,
+                PRIMARY KEY (chat_id, username)
+            );
+
+            CREATE TABLE IF NOT EXISTS strikes (
+                chat_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                count   INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (chat_id, user_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS stats (
+                chat_id       INTEGER PRIMARY KEY,
+                deleted_count INTEGER NOT NULL DEFAULT 0,
+                muted_count   INTEGER NOT NULL DEFAULT 0,
+                banned_count  INTEGER NOT NULL DEFAULT 0
+            );
+            """
+        )
+        self._conn.commit()
+
+    def close(self) -> None:
+        self._conn.close()
+
+    # ── Group Settings ──────────────────────────────────────────────────
+
+    def get_settings(self, chat_id: int) -> dict[str, Any]:
+        settings: dict[str, Any] = dict(DEFAULT_SETTINGS)
+        rows = self._conn.execute(
+            "SELECT key, value FROM group_settings WHERE chat_id = ?",
+            (chat_id,),
+        ).fetchall()
+        for row in rows:
+            key = row["key"]
+            if key not in DEFAULT_SETTINGS:
+                continue
+            default_val = DEFAULT_SETTINGS[key]
+            if isinstance(default_val, int):
+                try:
+                    settings[key] = int(row["value"])
+                except ValueError:
+                    pass
+            else:
+                settings[key] = str(row["value"])
+        return settings
+
+    def set_setting(self, chat_id: int, key: str, value: int | str) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO group_settings (chat_id, key, value)
+            VALUES (?, ?, ?)
+            ON CONFLICT(chat_id, key) DO UPDATE SET value = excluded.value
+            """,
+            (chat_id, key, str(value)),
+        )
+        self._conn.commit()
+
+    # ── Keywords ────────────────────────────────────────────────────────
+
+    def add_keyword(self, chat_id: int, word: str) -> bool:
+        cur = self._conn.execute(
+            "INSERT OR IGNORE INTO keywords (chat_id, word) VALUES (?, ?)",
+            (chat_id, word),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def delete_keyword(self, chat_id: int, word: str) -> bool:
+        cur = self._conn.execute(
+            "DELETE FROM keywords WHERE chat_id = ? AND word = ?",
+            (chat_id, word),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def get_keywords(self, chat_id: int) -> list[str]:
+        rows = self._conn.execute(
+            "SELECT word FROM keywords WHERE chat_id = ? ORDER BY word",
+            (chat_id,),
+        ).fetchall()
+        return [row["word"] for row in rows]
+
+    # ── Regex Rules ─────────────────────────────────────────────────────
+
+    def add_regex(self, chat_id: int, pattern: str) -> bool:
+        cur = self._conn.execute(
+            "INSERT OR IGNORE INTO regex_rules (chat_id, pattern) VALUES (?, ?)",
+            (chat_id, pattern),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def delete_regex(self, chat_id: int, pattern: str) -> bool:
+        cur = self._conn.execute(
+            "DELETE FROM regex_rules WHERE chat_id = ? AND pattern = ?",
+            (chat_id, pattern),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def get_regexes(self, chat_id: int) -> list[str]:
+        rows = self._conn.execute(
+            "SELECT pattern FROM regex_rules WHERE chat_id = ? ORDER BY pattern",
+            (chat_id,),
+        ).fetchall()
+        return [row["pattern"] for row in rows]
+
+    # ── Whitelists ──────────────────────────────────────────────────────
+
+    def add_whitelist_user(self, chat_id: int, user_id: int) -> bool:
+        cur = self._conn.execute(
+            "INSERT OR IGNORE INTO whitelist_users (chat_id, user_id) VALUES (?, ?)",
+            (chat_id, user_id),
+        )
+        # Clear strikes when whitelisting a user ID
+        self._conn.execute(
+            "DELETE FROM strikes WHERE chat_id = ? AND user_id = ?",
+            (chat_id, user_id),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def remove_whitelist_user(self, chat_id: int, user_id: int) -> bool:
+        cur = self._conn.execute(
+            "DELETE FROM whitelist_users WHERE chat_id = ? AND user_id = ?",
+            (chat_id, user_id),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def get_whitelist_users(self, chat_id: int) -> set[int]:
+        rows = self._conn.execute(
+            "SELECT user_id FROM whitelist_users WHERE chat_id = ?",
+            (chat_id,),
+        ).fetchall()
+        return {int(row["user_id"]) for row in rows}
+
+    def add_whitelist_username(self, chat_id: int, username: str) -> bool:
+        clean = username.lstrip("@").strip().lower()
+        if not clean:
+            return False
+        cur = self._conn.execute(
+            "INSERT OR IGNORE INTO whitelist_usernames (chat_id, username) VALUES (?, ?)",
+            (chat_id, clean),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def remove_whitelist_username(self, chat_id: int, username: str) -> bool:
+        clean = username.lstrip("@").strip().lower()
+        if not clean:
+            return False
+        cur = self._conn.execute(
+            "DELETE FROM whitelist_usernames WHERE chat_id = ? AND username = ?",
+            (chat_id, clean),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def get_whitelist_usernames(self, chat_id: int) -> set[str]:
+        rows = self._conn.execute(
+            "SELECT username FROM whitelist_usernames WHERE chat_id = ?",
+            (chat_id,),
+        ).fetchall()
+        return {str(row["username"]).lower() for row in rows}
+
+    # ── Strikes ─────────────────────────────────────────────────────────
+
+    def increment_strike(self, chat_id: int, user_id: int) -> int:
+        self._conn.execute(
+            """
+            INSERT INTO strikes (chat_id, user_id, count)
+            VALUES (?, ?, 1)
+            ON CONFLICT(chat_id, user_id) DO UPDATE SET count = count + 1
+            """,
+            (chat_id, user_id),
+        )
+        row = self._conn.execute(
+            "SELECT count FROM strikes WHERE chat_id = ? AND user_id = ?",
+            (chat_id, user_id),
+        ).fetchone()
+        self._conn.commit()
+        return int(row["count"]) if row else 1
+
+    def get_strikes(self, chat_id: int, user_id: int) -> int:
+        row = self._conn.execute(
+            "SELECT count FROM strikes WHERE chat_id = ? AND user_id = ?",
+            (chat_id, user_id),
+        ).fetchone()
+        return int(row["count"]) if row else 0
+
+    def reset_strikes(self, chat_id: int, user_id: int) -> None:
+        self._conn.execute(
+            "DELETE FROM strikes WHERE chat_id = ? AND user_id = ?",
+            (chat_id, user_id),
+        )
+        self._conn.commit()
+
+    # ── Stats ───────────────────────────────────────────────────────────
+
+    def record_stat(
+        self,
+        chat_id: int,
+        *,
+        deleted: int = 0,
+        muted: int = 0,
+        banned: int = 0,
+    ) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO stats (chat_id, deleted_count, muted_count, banned_count)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(chat_id) DO UPDATE SET
+                deleted_count = deleted_count + excluded.deleted_count,
+                muted_count   = muted_count + excluded.muted_count,
+                banned_count  = banned_count + excluded.banned_count
+            """,
+            (chat_id, deleted, muted, banned),
+        )
+        self._conn.commit()
+
+    def get_stats(self, chat_id: int) -> GroupStats:
+        row = self._conn.execute(
+            "SELECT deleted_count, muted_count, banned_count FROM stats WHERE chat_id = ?",
+            (chat_id,),
+        ).fetchone()
+        if not row:
+            return GroupStats()
+        return GroupStats(
+            deleted_count=int(row["deleted_count"]),
+            muted_count=int(row["muted_count"]),
+            banned_count=int(row["banned_count"]),
+        )

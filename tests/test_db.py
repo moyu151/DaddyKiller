@@ -1,0 +1,93 @@
+"""Unit tests for db.py (SQLite WAL storage & settings validation)."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from db import DEFAULT_SETTINGS, Database, validate_setting
+
+
+class TestDatabase(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.db_path = Path(self._tmpdir.name) / "test.db"
+        self.db = Database(self.db_path)
+
+    def tearDown(self) -> None:
+        self.db.close()
+        self._tmpdir.cleanup()
+
+    def test_wal_mode_enabled(self) -> None:
+        mode = self.db._conn.execute("PRAGMA journal_mode;").fetchone()[0]
+        self.assertEqual(mode.lower(), "wal")
+
+    def test_default_and_custom_settings(self) -> None:
+        chat_id = -100123
+        self.assertEqual(self.db.get_settings(chat_id), DEFAULT_SETTINGS)
+
+        self.db.set_setting(chat_id, "max_length", 120)
+        self.db.set_setting(chat_id, "action", "delete_ban")
+        s = self.db.get_settings(chat_id)
+        self.assertEqual(s["max_length"], 120)
+        self.assertEqual(s["action"], "delete_ban")
+
+    def test_validate_setting(self) -> None:
+        ok, val, _ = validate_setting("enabled", "off")
+        self.assertTrue(ok)
+        self.assertEqual(val, 0)
+
+        ok, val, _ = validate_setting("action", "delete_mute")
+        self.assertTrue(ok)
+        self.assertEqual(val, "delete_mute")
+
+        ok, _, _ = validate_setting("action", "kick")
+        self.assertFalse(ok)
+
+        ok, _, _ = validate_setting("mute_minutes", "0")
+        self.assertFalse(ok)
+
+        ok, _, _ = validate_setting("unknown_key", "1")
+        self.assertFalse(ok)
+
+    def test_keywords_and_regexes(self) -> None:
+        chat_id = -100456
+        self.assertTrue(self.db.add_keyword(chat_id, "测试词"))
+        self.assertFalse(self.db.add_keyword(chat_id, "测试词"))
+        self.assertEqual(self.db.get_keywords(chat_id), ["测试词"])
+        self.assertTrue(self.db.delete_keyword(chat_id, "测试词"))
+        self.assertEqual(self.db.get_keywords(chat_id), [])
+
+        self.assertTrue(self.db.add_regex(chat_id, r"spam\d+"))
+        self.assertEqual(self.db.get_regexes(chat_id), [r"spam\d+"])
+        self.assertTrue(self.db.delete_regex(chat_id, r"spam\d+"))
+        self.assertEqual(self.db.get_regexes(chat_id), [])
+
+    def test_whitelist_and_strike_reset(self) -> None:
+        chat_id = -100789
+        user_id = 42
+        self.assertEqual(self.db.increment_strike(chat_id, user_id), 1)
+        self.assertEqual(self.db.increment_strike(chat_id, user_id), 2)
+
+        # Whitelisting user_id must clear strikes
+        self.assertTrue(self.db.add_whitelist_user(chat_id, user_id))
+        self.assertEqual(self.db.get_strikes(chat_id, user_id), 0)
+        self.assertIn(user_id, self.db.get_whitelist_users(chat_id))
+
+        # Username stored lowercase without '@'
+        self.assertTrue(self.db.add_whitelist_username(chat_id, "@MySearchBot"))
+        self.assertIn("mysearchbot", self.db.get_whitelist_usernames(chat_id))
+        self.assertTrue(self.db.remove_whitelist_username(chat_id, "MYSEARCHBOT"))
+        self.assertEqual(self.db.get_whitelist_usernames(chat_id), set())
+
+    def test_stats_accumulation(self) -> None:
+        chat_id = -100999
+        self.db.record_stat(chat_id, deleted=1, muted=1)
+        self.db.record_stat(chat_id, deleted=1, banned=1)
+        st = self.db.get_stats(chat_id)
+        self.assertEqual(st.deleted_count, 2)
+        self.assertEqual(st.muted_count, 1)
+        self.assertEqual(st.banned_count, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
