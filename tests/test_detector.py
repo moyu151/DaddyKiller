@@ -48,7 +48,7 @@ class TestDetector(unittest.TestCase):
 
     # Layer 6: Sliding window flood & dry_run isolation
     def test_layer6_flood_and_dry_run(self) -> None:
-        s = dict(self.settings, flood_count=3, flood_window=10)
+        s = dict(self.settings, flood_count=3, flood_window=10, repeat_limit=0)
         # dry_run must not mutate flood counter
         for i in range(5):
             res = self.detector.check(
