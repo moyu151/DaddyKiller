@@ -19,17 +19,17 @@ from detector import Detector, EntityInfo, MessageInput
 
 logger = logging.getLogger(__name__)
 
-# Media attributes grouped into photo / video / document categories
+# Media attributes grouped into photo / video / document / sticker / voice categories
 _RESTRICTED_MEDIA_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("photo", "photo", "图片"),
     ("animation", "photo", "动图"),
     ("video", "video", "视频"),
     ("video_note", "video", "视频消息"),
     ("document", "document", "文档"),
-    ("sticker", "document", "贴纸"),
-    ("voice", "document", "语音"),
-    ("audio", "document", "音频"),
     ("contact", "document", "名片"),
+    ("sticker", "sticker", "贴纸"),
+    ("voice", "voice", "语音"),
+    ("audio", "voice", "音频"),
 )
 
 # Extra non-service content fields (so we know a message isn't a pure system service event)

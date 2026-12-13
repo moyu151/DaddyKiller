@@ -61,18 +61,38 @@ class TestDetector(unittest.TestCase):
         self.assertTrue(res_doc.blocked)
         self.assertEqual(res_doc.rule, "block_document")
 
-        # Disabling block_photo allows photos while still blocking video & document
-        s_allow_photo = dict(self.settings, block_photo=0)
+        res_sticker = self.detector.check(
+            self._msg("", has_media=True, media_type="贴纸", media_category="sticker"),
+            self.settings,
+        )
+        self.assertTrue(res_sticker.blocked)
+        self.assertEqual(res_sticker.rule, "block_sticker")
+
+        res_voice = self.detector.check(
+            self._msg("", has_media=True, media_type="语音", media_category="voice"),
+            self.settings,
+        )
+        self.assertTrue(res_voice.blocked)
+        self.assertEqual(res_voice.rule, "block_voice")
+
+        # Disabling block_photo & block_sticker allows those while blocking others
+        s_partial = dict(self.settings, block_photo=0, block_sticker=0)
         self.assertFalse(
             self.detector.check(
                 self._msg("", has_media=True, media_type="图片", media_category="photo"),
-                s_allow_photo,
+                s_partial,
+            ).blocked
+        )
+        self.assertFalse(
+            self.detector.check(
+                self._msg("", has_media=True, media_type="贴纸", media_category="sticker"),
+                s_partial,
             ).blocked
         )
         self.assertTrue(
             self.detector.check(
-                self._msg("", has_media=True, media_type="视频", media_category="video"),
-                s_allow_photo,
+                self._msg("", has_media=True, media_type="语音", media_category="voice"),
+                s_partial,
             ).blocked
         )
 

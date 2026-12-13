@@ -48,7 +48,7 @@ class MessageInput:
     entities: list[EntityInfo] = field(default_factory=list)
     has_media: bool = False
     media_type: str = ""
-    media_category: str = ""  # "photo" | "video" | "document"
+    media_category: str = ""  # "photo" | "video" | "document" | "sticker" | "voice"
     is_forwarded: bool = False
     via_bot: bool = False
     is_sender_chat: bool = False
@@ -205,7 +205,7 @@ class Detector:
                 delete_only=True,
             )
 
-        # Layer 5: Media restriction (photo / video / document)
+        # Layer 5: Media restriction (photo / video / document / sticker / voice)
         if msg.has_media:
             cat = msg.media_category
             if not cat:
@@ -213,6 +213,10 @@ class Detector:
                     cat = "photo"
                 elif msg.media_type in ("视频", "视频消息"):
                     cat = "video"
+                elif msg.media_type == "贴纸":
+                    cat = "sticker"
+                elif msg.media_type in ("语音", "音频"):
+                    cat = "voice"
                 else:
                     cat = "document"
             rule_key = f"block_{cat}"
@@ -221,7 +225,9 @@ class Detector:
                 media_label = msg.media_type or {
                     "photo": "图片",
                     "video": "视频",
-                    "document": "文件",
+                    "document": "文档",
+                    "sticker": "贴纸",
+                    "voice": "语音",
                 }.get(cat, "媒体文件")
                 return DetectionResult(
                     blocked=True,
