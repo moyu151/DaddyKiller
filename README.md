@@ -69,3 +69,14 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 ```
+
+启用服务与每分钟自动同步（无需配置 IP/端口/Webhook）：
+
+```bash
+chmod +x /opt/dk.wocao.club/deploy/sync.sh
+systemctl daemon-reload
+systemctl enable --now daddykiller
+
+# 添加定时同步（检测到 GitHub 新提交时自动拉取、按需更新依赖并重启）
+(crontab -l 2>/dev/null; echo "* * * * * /opt/dk.wocao.club/deploy/sync.sh >> /var/log/daddykiller-sync.log 2>&1") | crontab -
+```
