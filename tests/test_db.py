@@ -164,6 +164,12 @@ class TestDatabase(unittest.TestCase):
         self.assertGreater(len(self.db.get_keywords(0)), 50)
         self.assertGreaterEqual(len(self.db.get_regexes(0)), 6)
 
+        # Re-enable and sync global settings to all groups (clears g2's 120 override)
+        self.db.set_global_enabled(True)
+        synced = self.db.sync_global_settings_to_all_groups()
+        self.assertEqual(synced, 2)
+        self.assertEqual(self.db.get_settings(g2)["max_length"], 80)
+
     def test_global_muted_users(self) -> None:
         self.assertTrue(self.db.add_global_mute(777001))
         self.assertFalse(self.db.add_global_mute(777001))
@@ -173,12 +179,6 @@ class TestDatabase(unittest.TestCase):
         self.assertTrue(self.db.remove_global_mute(777001))
         self.assertFalse(self.db.is_global_muted(777001))
         self.assertEqual(self.db.get_global_muted_users(), [])
-
-        # Re-enable and sync global settings to all groups (clears g2's 120 override)
-        self.db.set_global_enabled(True)
-        synced = self.db.sync_global_settings_to_all_groups()
-        self.assertEqual(synced, 2)
-        self.assertEqual(self.db.get_settings(g2)["max_length"], 80)
 
 
 if __name__ == "__main__":
