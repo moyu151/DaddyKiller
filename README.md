@@ -50,6 +50,15 @@ python bot.py
 python -m unittest discover -s tests -v
 ```
 
+## 安全本地批量导入词库（不经过 Telegram 聊天）
+
+在 VPS 上直接编辑文本文件（每行或逗号分隔，支持 `#` 注释），然后执行：
+
+```bash
+.venv/bin/python import_words.py words.txt                 # 导入全局违禁词
+.venv/bin/python import_words.py words.txt --type delete   # 导入全局删除词（仅删不罚）
+```
+
 ## VPS 部署参考 (`dk.wocao.club`)
 
 ```ini
