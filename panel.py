@@ -225,6 +225,7 @@ async def _managed_groups_for_user(
 def _build_groups_view(
     groups: list[tuple[int, str]],
     *,
+    db: Database | None = None,
     is_global: bool = False,
     bot_username: str = "",
 ) -> tuple[str, InlineKeyboardMarkup]:
@@ -244,10 +245,14 @@ def _build_groups_view(
 
     rows: list[list[InlineKeyboardButton]] = []
     for chat_id, title in groups[:20]:
+        if db is not None:
+            icon = "✅" if int(db.get_settings(chat_id).get("enabled", 1)) else "⏸"
+        else:
+            icon = "💬"
         rows.append(
             [
                 InlineKeyboardButton(
-                    text=f"💬 {title[:28]}",
+                    text=f"{icon} {title[:26]}",
                     callback_data=f"dk:main:{chat_id}",
                 )
             ]
@@ -1044,7 +1049,7 @@ def create_panel_router(
 
         bot_username = await _get_bot_username(bot) if is_global else ""
         text, kb = _build_groups_view(
-            groups, is_global=is_global, bot_username=bot_username
+            groups, db=db, is_global=is_global, bot_username=bot_username
         )
         await message.answer(text, reply_markup=kb, parse_mode="HTML")
 
@@ -1116,7 +1121,7 @@ def create_panel_router(
             is_global = _is_global_admin(config, db, user.id)
             bot_username = await _get_bot_username(bot) if is_global else ""
             text, kb = _build_groups_view(
-                groups, is_global=is_global, bot_username=bot_username
+                groups, db=db, is_global=is_global, bot_username=bot_username
             )
             await _safe_edit(callback, text, kb)
             await callback.answer()
@@ -1619,7 +1624,7 @@ def create_panel_router(
 
             bot_username = await _get_bot_username(bot) if is_global else ""
             text, kb = _build_groups_view(
-                groups, is_global=is_global, bot_username=bot_username
+                groups, db=db, is_global=is_global, bot_username=bot_username
             )
             await message.answer(text, reply_markup=kb, parse_mode="HTML")
             return
@@ -1630,7 +1635,7 @@ def create_panel_router(
             is_global = _is_global_admin(config, db, user.id)
             bot_username = await _get_bot_username(bot) if is_global else ""
             text, kb = _build_groups_view(
-                groups, is_global=is_global, bot_username=bot_username
+                groups, db=db, is_global=is_global, bot_username=bot_username
             )
             await message.answer(text, reply_markup=kb, parse_mode="HTML")
             return

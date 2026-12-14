@@ -96,6 +96,18 @@ class TestPanelViews(unittest.TestCase):
         _, sw_kb = _build_switches_view(self.db, self.chat_id)
         self.assertEqual(len(sw_kb.inline_keyboard), len(_BOOL_LABELS) + 2)
 
+        # Verify group list shows ✅ / ⏸ status icon
+        _, g_kb_on = _build_groups_view(
+            [(self.chat_id, "中文搜索测试群")], db=self.db, is_global=True
+        )
+        self.assertTrue(g_kb_on.inline_keyboard[0][0].text.startswith("✅ "))
+        self.db.set_setting(self.chat_id, "enabled", 0)
+        _, g_kb_off = _build_groups_view(
+            [(self.chat_id, "中文搜索测试群")], db=self.db, is_global=True
+        )
+        self.assertTrue(g_kb_off.inline_keyboard[0][0].text.startswith("⏸ "))
+        self.db.set_setting(self.chat_id, "enabled", 1)
+
         # Verify persistent bottom keyboard & overview status
         self.assertTrue(BOTTOM_KEYBOARD.is_persistent)
         self.assertEqual(len(BOTTOM_KEYBOARD.keyboard), 2)
