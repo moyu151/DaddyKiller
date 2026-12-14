@@ -159,6 +159,26 @@ class PendingInput:
     panel_msg_id: int
 
 
+_cached_bot_username: str | None = None
+
+
+async def _get_bot_username(bot: Bot) -> str:
+    global _cached_bot_username
+    if _cached_bot_username is None:
+        me = await bot.get_me()
+        _cached_bot_username = me.username or ""
+    return _cached_bot_username
+
+
+def _add_to_group_button(bot_username: str) -> InlineKeyboardButton:
+    url = (
+        f"https://t.me/{bot_username}?startgroup=true&admin=delete_messages+restrict_members"
+        if bot_username
+        else "https://t.me/"
+    )
+    return InlineKeyboardButton(text="➕ 拉进群 (预设最小权限)", url=url)
+
+
 def _is_global_admin(config: Config, db: Database, user_id: int) -> bool:
     return user_id in config.super_admins or user_id in db.get_bot_admins(0)
 
@@ -203,16 +223,20 @@ async def _managed_groups_for_user(
 
 
 def _build_groups_view(
-    groups: list[tuple[int, str]], *, is_global: bool = False
+    groups: list[tuple[int, str]],
+    *,
+    is_global: bool = False,
+    bot_username: str = "",
 ) -> tuple[str, InlineKeyboardMarkup]:
     if not groups:
         text = (
             "<b>🤖 DaddyKillerBOT 控制面板</b>\n\n"
             "暂未检测到你管理的群组。\n"
-            "请先将机器人拉入群组并设为管理员，然后在群里发送任意消息或 <code>/panel</code>。"
+            "点击下方按钮拉机器人进群（已自动预设「删除消息 + 封禁/限制成员」最小权限）："
         )
         rows = [[InlineKeyboardButton(text="🔄 重新检测", callback_data="dk:groups")]]
         if is_global:
+            rows.append([_add_to_group_button(bot_username)])
             rows.append(
                 [InlineKeyboardButton(text="🌐 全局设置", callback_data="dk:global")]
             )
@@ -234,6 +258,8 @@ def _build_groups_view(
             InlineKeyboardButton(text="🌐 全局设置", callback_data="dk:global")
         )
     rows.append(bottom_row)
+    if is_global:
+        rows.append([_add_to_group_button(bot_username)])
     text = (
         "<b>🤖 DaddyKillerBOT 控制面板</b>\n\n"
         f"请选择要管理的群组（共 {len(groups)} 个）："
@@ -1016,7 +1042,10 @@ def create_panel_router(
             await message.answer(text, reply_markup=kb, parse_mode="HTML")
             return
 
-        text, kb = _build_groups_view(groups, is_global=is_global)
+        bot_username = await _get_bot_username(bot) if is_global else ""
+        text, kb = _build_groups_view(
+            groups, is_global=is_global, bot_username=bot_username
+        )
         await message.answer(text, reply_markup=kb, parse_mode="HTML")
 
     @router.message(F.chat.type == "private", Command("global"))
@@ -1084,8 +1113,10 @@ def create_panel_router(
         if action == "groups":
             pending_inputs.pop(user.id, None)
             groups = await _managed_groups_for_user(bot, config, db, admin_cache, user.id)
+            is_global = _is_global_admin(config, db, user.id)
+            bot_username = await _get_bot_username(bot) if is_global else ""
             text, kb = _build_groups_view(
-                groups, is_global=_is_global_admin(config, db, user.id)
+                groups, is_global=is_global, bot_username=bot_username
             )
             await _safe_edit(callback, text, kb)
             await callback.answer()
@@ -1586,15 +1617,20 @@ def create_panel_router(
                 await message.answer(text, reply_markup=kb, parse_mode="HTML")
                 return
 
-            text, kb = _build_groups_view(groups, is_global=is_global)
+            bot_username = await _get_bot_username(bot) if is_global else ""
+            text, kb = _build_groups_view(
+                groups, is_global=is_global, bot_username=bot_username
+            )
             await message.answer(text, reply_markup=kb, parse_mode="HTML")
             return
 
         pending = pending_inputs.get(user.id)
         if pending is None:
             groups = await _managed_groups_for_user(bot, config, db, admin_cache, user.id)
+            is_global = _is_global_admin(config, db, user.id)
+            bot_username = await _get_bot_username(bot) if is_global else ""
             text, kb = _build_groups_view(
-                groups, is_global=_is_global_admin(config, db, user.id)
+                groups, is_global=is_global, bot_username=bot_username
             )
             await message.answer(text, reply_markup=kb, parse_mode="HTML")
             return
