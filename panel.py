@@ -1682,15 +1682,10 @@ def create_panel_router(
                 ]
             )
             if result.blocked:
-                detail_line = (
-                    f"\n• 命中片段：<code>{html.escape(result.detail)}</code>"
-                    if result.detail
-                    else ""
-                )
                 await message.answer(
                     f"🚫 <b>会被拦截</b>\n"
                     f"• 规则：<code>{html.escape(result.rule)}</code>\n"
-                    f"• 原因：{html.escape(result.reason)}{detail_line}\n\n"
+                    f"• 原因：{html.escape(result.reason)}\n\n"
                     "可继续发送下一条文本测试，或点击返回：",
                     reply_markup=kb,
                     parse_mode="HTML",

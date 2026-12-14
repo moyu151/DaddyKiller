@@ -36,7 +36,7 @@ DEFAULT_SETTINGS: dict[str, int | str] = {
     "mute_after_deletes": 3,
     "perm_mute_after_mutes": 3,
     "delete_delay": 0,
-    "notify_delete": 1,
+    "notify_delete": 0,
 }
 
 BOOL_KEYS: frozenset[str] = frozenset(
